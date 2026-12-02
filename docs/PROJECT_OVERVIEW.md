@@ -1,6 +1,6 @@
 # Project Overview — Smart Athan
 
-> Status: **Architecture revision 3, ready for final approval.** No application code has been written yet.
+> Status: **Revision 3 approved; T1 Foundation under review (PR #3).** The app runs and the Flutter ↔ Kotlin bridge works; prayer times, audio and scheduling arrive in T2–T5.
 > Owner and final decision-maker: Omar. App name: **Smart Athan**. Stack: Flutter (Dart) + Kotlin engine, minSdk 24 (Android 7.0). Primary test device: Redmi Note 8 Pro, Android 11.
 
 ## Purpose
@@ -47,3 +47,5 @@ Out of scope for 1.0 unless the owner asks otherwise: iOS (the architecture keep
 | [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md) | Dated record of decisions and milestones |
 | [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) | Shared interfaces, ownership, branch/PR and hand-off rules |
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Risks, platform limits, open questions, bugs |
+| [BUILD_AND_RUN.md](BUILD_AND_RUN.md) | Windows setup, running on the Redmi, tests |
+| [device-tests/REDMI_RELIABILITY_TEST.md](device-tests/REDMI_RELIABILITY_TEST.md) | T4-11 device test setup and results |

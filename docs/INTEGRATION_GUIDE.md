@@ -54,12 +54,32 @@ The Pigeon contract in [ARCHITECTURE.md §8](ARCHITECTURE.md#8-flutter--kotlin-c
 
 T1 provides fakes for every Dart interface, including a `FakeBackgroundEngine` that records plans. Feature threads run their screens on fakes until the real implementations land. At integration (PM-03) the fakes leave the app and stay in tests.
 
+*(T1)* Where things are:
+- Each interface and its Riverpod provider: `lib/features/<feature>/domain/*.dart` (`ScheduleSync` in `lib/scheduling/`, `BackgroundEngine` in `lib/platform/`). The provider returns the fake today. A feature thread replaces the provider's body with its real implementation in its own PR; it does not change the interface.
+- Fakes: `lib/fakes/`. They start empty and never invent data; tests seed them.
+- Core providers (`lib/core/providers.dart`): `appDatabaseProvider`, `settingsStoreProvider`, `backgroundEngineProvider` (real Android engine on Android, fake elsewhere), `localeProvider`, `themeModeProvider`.
+- Widget tests: `test/helpers/test_app.dart` pumps the whole app on an in-memory database and the fake engine.
+
+## 3b. Code conventions (T1)
+
+- Import `package:material_ui/material_ui.dart`, never the deprecated `package:flutter/material.dart`.
+- Directional layout only: `EdgeInsetsDirectional`, `AlignmentDirectional`, `start`/`end`. Spacing from `Gaps` in `core/theme/app_theme.dart`.
+- All user-visible text in `lib/core/l10n/app_en.arb` and `app_ar.arb` (append keys; regenerate with `flutter gen-l10n`).
+- Pushed screens use `pageBuilder` with `MaterialPage` from `material_ui`.
+- Generated code is committed; CI fails if it is stale. Regenerate with `dart run build_runner build --delete-conflicting-outputs`, `dart run pigeon --input pigeons/engine_api.dart`, `flutter gen-l10n`.
+- Kotlin engine code lives in `com.smartathan.engine`; log tag `SmartAthan`.
+- New Pigeon enum-like values go into `pigeons/engine_constants.json` and both constant files in the same PR (contract change, PM review).
+
 ## 4. Branches and pull requests
 
 - One branch per thread, `claude/<thread-topic>`, PR against `main`.
 - Small PRs per task group; CI must be green; the PM thread reviews before the owner merges.
 - Do not rebase shared branches; merge `main` into your branch when it moves.
 - **Commit authorship (owner rule):** commits carry no Claude co-author or session trailers (`Co-Authored-By: Claude …`, `Claude-Session: …`). Author commits as `Omar Nasri <107843147+Omar-Nasri@users.noreply.github.com>`.
+
+## 4b. Cloud build environment
+
+Android builds need `dl.google.com` (Android SDK and Google Maven). The owner approved a private cloud environment, **smart-athan-mobile-application**, that adds only `dl.google.com` to the default package-manager allowlist; no other access, credentials or secrets changed. Start new threads on it to build APKs locally in the container. CI on GitHub always builds regardless.
 
 ## 5. Hand-off report (required with every PR)
 

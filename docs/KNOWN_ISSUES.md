@@ -1,6 +1,6 @@
 # Known Issues, Risks and Open Questions
 
-No code exists yet, so there are no bugs. This file lists technical risks, Android platform limits, and questions for the owner.
+This file lists technical risks, Android platform limits, and questions for the owner.
 
 ## Open questions for the owner
 
@@ -43,8 +43,11 @@ Remaining small item: no logo or colour palette yet. T1 proposes a theme (green/
 | R-18 | **API 24–25 specifics:** no notification channels, no `java.time`, older foreground-service rules. | Crashes on Android 7. | `NotificationCompat`, epoch ms in Kotlin, `ContextCompat.startForegroundService`, emulator test on API 24 in CI. |
 | R-19 | **Plugin min SDK.** A Flutter plugin may require > API 24 now or after an update. | Cannot keep minSdk 24. | T1-02 audit; versions pinned; plugins only off the critical path, so a replacement is cheap. |
 | R-21 | **Alert skipped during a long Athan.** With the 10-minute rule, an alert scheduled more than 10 min into a very long recording is skipped. | User misses an alert. | Logged and notified ("skipped because the Athan was playing"); window is a constant that can become a setting. |
+| R-22 | **Legacy Material in dependencies.** Flutter 3.47+ moved Material to `material_ui`; some packages (go_router's default pages, flutter_localizations' generated delegates) still use the deprecated `package:flutter/material.dart`, which has separate Theme/Localizations classes. | A legacy widget would ignore our theme or miss localisations. | App code uses `material_ui` only; tabs use `pageBuilder`; localisation delegates come from `material_ui`. If a plugin shows legacy Material UI, wrap it in `MaterialUiCompatibilityBridge`. |
+| R-23 | **Media3 version shared with just_audio.** `just_audio` 0.10.6 requests Media3 1.4.1; Gradle resolves it to the app's 1.8.0. | Preview playback could break on an API change. | T3-04 tests preview on device; pin Media3 to what just_audio supports if a problem appears. |
+| R-24 | **Cloud sessions cannot reach `dl.google.com` by default.** | No local APK builds in the default environment. | CI builds every PR; private environment with that one host (INTEGRATION_GUIDE §4b). |
 | R-20 | **Future iOS limits:** 64 pending notifications, 30-second notification sounds, no free background playback. | Full Athan not possible on iOS the same way. | Out of scope for 1.0; Dart code kept platform-neutral; documented in ARCHITECTURE §10. |
 
 ## Bugs
 
-None yet.
+None known. T1 limitations: the native engine only implements the bridge (handshake, echo); scheduling calls are intentionally rejected until T4. Screenshots in `docs/screenshots/t1/` are rendered by Flutter's test renderer with the fake engine, so the diagnostics card there shows "FakeBackgroundEngine".
