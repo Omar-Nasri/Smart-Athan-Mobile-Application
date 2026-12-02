@@ -1,7 +1,7 @@
-# Project Overview — Smart Athan & Sound Scheduler
+# Project Overview — Smart Athan
 
-> Status: **Proposal, awaiting owner approval.** No application code has been written yet.
-> Owner and final decision-maker: Omar.
+> Status: **Architecture revision 3, ready for final approval.** No application code has been written yet.
+> Owner and final decision-maker: Omar. App name: **Smart Athan**. Stack: Flutter (Dart) + Kotlin engine, minSdk 24 (Android 7.0). Primary test device: Redmi Note 8 Pro, Android 11.
 
 ## Purpose
 
@@ -18,7 +18,7 @@ In scope:
 
 | Area | Summary |
 |---|---|
-| Athan sound management | 5 folders, import MP3 via system picker, list, preview, delete, show name and duration |
+| Athan sound management | 5 folders, import MP3 via system picker (private copy), list, preview, delete, name, duration, storage usage |
 | Automatic Athan | Random selection per prayer, per-prayer and global on/off, notify when folder is empty |
 | Prayer times | Umm Al-Qura, GPS or manual city, today's times, next prayer and countdown, offline cache |
 | Custom alerts | Name, prayer, before/after, minutes, weekdays, sound from phone storage, add/edit/delete/enable |

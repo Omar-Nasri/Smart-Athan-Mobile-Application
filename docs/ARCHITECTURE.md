@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: **Revision 2, proposed.** Revision 1 (native Kotlin + Compose) was replaced at the owner's request on 2026-12-02 by **Flutter (Dart) + native Kotlin**. Decisions marked *Proposed* become *Approved* once the owner signs off. After approval, no thread may change them without a review by the project-manager thread (see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)).
+> Status: **Revision 3, ready for final approval.** Revision 1 (native Kotlin + Compose) was replaced at the owner's request on 2026-12-02 by **Flutter (Dart) + native Kotlin** (revision 2). Revision 3 adds the owner's approval conditions: transactional schedule updates, mandatory private audio copies, storage usage, the Athan/alert conflict rule, and the device reliability test. Decisions marked *Approved* were confirmed by the owner; *Proposed* ones are approved together with this revision. After approval, no thread may change them without a review by the project-manager thread (see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)).
 
 ## 0. Summary
 
@@ -28,11 +28,12 @@
 
 ## 2. Non-negotiable rules for this architecture
 
-1. The fire path (AlarmManager → receiver → foreground service → audio) is **Kotlin only** and never waits for Dart.
-2. Native persists its own copy of the schedule, so it can restore after reboot without Flutter.
-3. Dart is the single source of truth for *what* should happen (prayer times, alerts, settings). Native is the single source of truth for *what is armed* in AlarmManager.
-4. Every Dart change that affects the schedule ends with one call: `ScheduleSync.sync(reason)`. Nothing else talks to the scheduler.
-5. Only the platform-neutral Dart interface `BackgroundEngine` is used by app code. The Android implementation sits behind it, so iOS can add its own later.
+1. The fire path (AlarmManager → receiver → foreground service → audio) is **Kotlin only**. It never depends on the Flutter engine being alive when an alarm fires.
+2. Native persists its own copy of the schedule, so reboot recovery works **entirely from Kotlin's persisted data**.
+3. Schedule updates are **transactional**: Kotlin validates and persists the complete new schedule before acknowledging success, and keeps the previous valid schedule if anything fails (§6.2).
+4. Dart is the single source of truth for *what* should happen (prayer times, alerts, settings). Native is the single source of truth for *what is armed* in AlarmManager.
+5. Every Dart change that affects the schedule ends with one call: `ScheduleSync.sync(reason)`. Nothing else talks to the scheduler.
+6. Only the platform-neutral Dart interface `BackgroundEngine` is used by app code. The Android implementation sits behind it, so iOS can add its own later.
 
 ## 3. Technology stack
 
@@ -112,8 +113,8 @@ smart_athan/
 |---|---|
 | `planned_event` | event_key (PK, e.g. `ATHAN:2026-12-03:FAJR`), kind (ATHAN / ALERT / EMPTY_FOLDER_NOTICE), trigger_at_ms, title, body, candidate_paths (JSON list), prayer, plan_version |
 | `armed_alarm` | event_key (PK), request_code (unique int), trigger_at_ms |
-| `engine_state` | last_pick_per_prayer, plan_generated_at, plan_valid_until, audio settings snapshot |
-| `fire_log` | event_key, fired_at_ms, outcome (played / empty / file_missing / failed), sound_path (read by Dart for the "history" and diagnostics view) |
+| `engine_state` | plan_version, plan_generated_at, plan_valid_until, last_pick_per_prayer, exact_alarm_degraded, audio settings snapshot |
+| `fire_log` | event_key, fired_at_ms, outcome (played / stopped_by_user / empty / file_missing / skipped_late / interrupted / failed), sound_path (read by Dart for the "history" and diagnostics view) |
 
 ## 6. Scheduling design
 
@@ -126,9 +127,18 @@ smart_athan/
 
 ### 6.2 Sync (Dart → Kotlin)
 
-`ScheduleSync.sync(reason)` sends the whole plan in one call: `EngineApi.replacePlan(plan)`. Native replaces `planned_event` in one transaction, then arms alarms. The call is idempotent: sending the same plan twice changes nothing.
+`ScheduleSync.sync(reason)` sends the whole plan in one call: `EngineApi.replacePlan(plan)`. Kotlin handles it as one all-or-nothing transaction:
 
-Triggers: app start/resume · date change while open · location/time zone change · settings change · alert add/edit/delete/toggle · sound added or deleted · permission change.
+1. **Validate** the whole plan before touching storage: `version` greater than the stored version, `validUntilMs` in the future, every event key unique and well-formed, every `kind` and `prayer` known, every trigger time inside `[now − 1 min, validUntil]`, Athan events have ≥ 1 candidate path, every candidate path is inside the app's private audio directory, alert events have exactly 1 path.
+2. **Persist** in a single SQLite transaction: delete old `planned_event` rows, insert the new ones, update `engine_state` (version, generated_at, valid_until, audio settings). If any statement fails, the transaction rolls back and the **previous valid plan stays untouched**.
+3. **Commit, then arm.** Only after the commit does `AlarmArmer` re-arm from the store. Arming failures are reported but never lose the stored plan; the next re-arm (boot, alarm, safety net) retries.
+4. **Acknowledge:** return `PlanResult { accepted, storedVersion, eventCount, armedCount, nextTriggerAtMs, errors }`. Dart treats the sync as successful only when `accepted == true`. On rejection Dart logs the errors, keeps showing the previous schedule as active, retries on the next trigger, and shows a banner if two consecutive syncs fail.
+
+The call is idempotent: sending the same plan version again is accepted as a no-op.
+
+**Refresh triggers (primary mechanism):** every app open and resume · date change while open · location or time zone change · any settings change that affects playback or timing · alert add/edit/delete/toggle · sound added or deleted · permission change. The 12-hour background refresh (§6.5) is an additional safety mechanism only.
+
+**Expiry warning:** the plan covers 30 days. When fewer than **7 days** remain, Home and Settings show a warning banner. When fewer than **3 days** remain, Kotlin also posts a daily notification ("Open Smart Athan to keep prayer times up to date"), because Kotlin can do this without Flutter.
 
 ### 6.3 Arming (Kotlin)
 
@@ -141,15 +151,34 @@ Empty or all-missing → notification "No Athan sound assigned for Asr".
 
 ### 6.5 Restore and keep-alive (Kotlin)
 
-- `BootReceiver` (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) and `SystemChangeReceiver` (`TIME_SET`, `TIMEZONE_CHANGED`, `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`) re-arm from the store. They never play audio.
+- `BootReceiver` (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) and `SystemChangeReceiver` (`TIME_SET`, `TIMEZONE_CHANGED`, `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`) re-arm from the store. They never play audio and never start Flutter.
+- **Exact-alarm permission denied or revoked (API 31+):** Android cancels the app's exact alarms. `AlarmArmer` switches to `setAndAllowWhileIdle()` (inexact, may be minutes late), records the degraded state in `engine_state`, and posts a notification plus an in-app banner with a button to the system setting. **Restored:** the permission-changed broadcast triggers an immediate re-arm with `setAlarmClock()`, and the warning clears. Android 11 (the Redmi) has no such permission, so this path is tested on API 31+ emulators.
 - **Time zone change:** native re-arms at once with absolute times. A notification asks the user to open the app so Dart recomputes for the new location.
-- `SafetyNetWorker` (every 12 h) re-arms. **Plan refresh without opening the app:** the worker starts a *headless* Flutter engine running a dedicated Dart entry point (`@pragma('vm:entry-point') backgroundRefresh`) that recomputes and calls `replacePlan`. This is an **enhancement, not on the critical path**. If it fails, the existing 30-day plan still fires. When fewer than 5 days remain, the user gets a "please open Smart Athan" notification.
+- `SafetyNetWorker` (every 12 h) re-arms. **Plan refresh without opening the app:** the worker starts a *headless* Flutter engine running a dedicated Dart entry point (`@pragma('vm:entry-point') backgroundRefresh`) that recomputes and calls `replacePlan`. This is an **enhancement, not on the critical path**. If it fails, the existing 30-day plan still fires. Expiry warnings follow §6.2.
+
+### 6.6 Athan and alert conflicts (Kotlin, `PlaybackService` queue)
+
+Athan always has priority over custom alerts. Rules:
+
+| Situation | Behaviour |
+|---|---|
+| Alert fires while an Athan is playing | The alert is **not** started and does **not** interrupt the Athan. It is **queued** and plays right after the Athan ends or is stopped. |
+| Queued alert becomes too late | If the alert cannot start within **10 minutes** of its scheduled time, it is **skipped**. Kotlin logs it in `fire_log` as `skipped_late` and posts a silent notification: "Alert *Read Quran* was skipped because the Athan was playing". |
+| Athan fires while an alert is playing | The alert fades out within 1 second and stops; the Athan starts. The interrupted alert is not resumed and is logged as `interrupted`. |
+| Two alerts at the same time | Played one after the other in trigger order, each under the same 10-minute rule. |
+| Two Athans overlapping (only possible after a time change) | The later one replaces the earlier one. |
+| Empty-folder notice | A notification only, never queued, never blocks anything. |
+
+The 10-minute window is a constant (`ALERT_LATE_WINDOW_MS`) so it can become a setting later. It is long enough to cover a normal Athan (3–6 min) and short enough that a "15 min before Fajr" alert never plays after Fajr.
 
 ## 7. Audio
 
-- **Import (Dart):** system picker (multi-select, `audio/mpeg` + `audio/*`), copy into `getApplicationSupportDirectory()/audio/athan/<prayer>/` or `/audio/alerts/`, hash, read duration, insert row. Absolute paths are valid for Kotlin too (same app sandbox).
+- **Import (Dart), mandatory private copy:** system picker (multi-select, `audio/mpeg` + `audio/*`). The app copies the **actual file bytes** into private internal storage, `getApplicationSupportDirectory()/audio/athan/<prayer>/<uuid>.mp3` or `/audio/alerts/<uuid>.mp3`, then hashes, reads duration and size, and inserts the row. The original URI is **never stored**. After import, moving, renaming or deleting the original on the phone has no effect. The copy is written to a temp file first and renamed only when complete, so a failed import leaves nothing half-written. Absolute paths are valid for Kotlin too (same app sandbox).
+- **Delete:** removes the database row and the private copy, then triggers a schedule sync so Kotlin's candidate lists no longer contain the file.
+- **Storage usage:** each file shows its size; each folder card shows file count and total size; Settings → Storage shows the total for Athan folders, alert sounds, and everything together.
 - **Preview (Dart):** `just_audio`, one at a time, stops on leaving the screen.
-- **Scheduled playback (Kotlin):** ExoPlayer, `USAGE_ALARM` by default, audio focus, fade-in, max length, wake lock for the duration only, events queued if they overlap (Athan first). Stop button in the notification and a `stopPlayback()` call from Dart.
+- **Random selection at playback time (Kotlin):** `SoundPicker` runs when the alarm fires, not when the plan is made. It filters `candidate_paths` to files that still exist, excludes the file played last time for that prayer when 2 or more remain, and picks uniformly at random. The last pick per prayer is stored in `engine_state`.
+- **Scheduled playback (Kotlin):** ExoPlayer, `USAGE_ALARM` by default, audio focus, optional fade-in, wake lock for the duration only. **Plays the full recording by default** until it ends or the user presses Stop (notification, lock screen, or in-app). Configurable audio settings: output stream (alarm/media), volume, fade-in, vibration, and an optional maximum length (off by default). Conflicts between events follow §6.6.
 
 ## 8. Flutter ↔ Kotlin communication
 
@@ -159,7 +188,7 @@ Empty or all-missing → notification "No Athan sound assigned for Asr".
 // Dart → Kotlin
 @HostApi()
 abstract class EngineApi {
-  PlanResult replacePlan(SchedulePlan plan);      // atomic replace + arm
+  PlanResult replacePlan(SchedulePlan plan);      // validate → persist in one transaction → arm; old plan kept on failure
   EngineStatus getStatus();                        // armed count, next event, plan_valid_until, last fire
   PermissionStatus getPermissionStatus();          // notifications, exactAlarm, batteryOptimization, oem hints
   void openExactAlarmSettings();                   // API 31+
@@ -179,6 +208,7 @@ abstract class EngineEvents {
   void onEventFired(FireLogEntry entry);
 }
 
+class PlanResult { bool accepted; int storedVersion; int eventCount; int armedCount; int? nextTriggerAtMs; List<String> errors; }
 class SchedulePlan { int version; int generatedAtMs; int validUntilMs; AudioSettings audio; List<PlannedEvent> events; }
 class PlannedEvent { String key; String kind; int triggerAtMs; String prayer; String title; String body; List<String> candidatePaths; }
 ```
@@ -217,19 +247,24 @@ ARB files `app_en.arb`, `app_ar.arb`; per-app language setting; `Directionality`
 
 | ID | Decision | Status |
 |---|---|---|
-| D-01 | ~~Native Kotlin + Compose~~ → **Flutter (Dart) for UI and logic + Kotlin for the Android engine** | Owner requested; revised design proposed |
+| D-01 | ~~Native Kotlin + Compose~~ → **Flutter (Dart) for UI and app-facing logic + Kotlin for the entire critical scheduling and playback engine** | **Approved** 2026-12-02 |
 | D-02 | Feature-first Flutter structure; Kotlin engine in one `engine` package | Proposed |
 | D-03 | drift (SQLite) on Dart side; tiny device-protected SQLite store on native side | Proposed |
-| D-04 | Umm Al-Qura computed on device (`adhan` Dart); Aladhan `method=4` cross-check | Proposed, owner confirmation pending (Q2) |
-| D-05 | Dart plans 30 days → Pigeon `replacePlan` → Kotlin arms next 20 with `setAlarmClock()`, diff-based, no duplicates | Proposed |
-| D-06 | Imported audio copied into app storage | Proposed, owner confirmation pending (Q5) |
+| D-04 | Umm Al-Qura computed locally (`adhan` Dart); Aladhan `method=4` for verification only, never an automatic replacement | **Approved** (Q2) |
+| D-05 | Dart plans 30 days → Pigeon `replacePlan` (validated, transactional, previous plan kept on failure) → Kotlin arms next 20 with `setAlarmClock()`, diff-based, no duplicates | Proposed (transactional rule **Approved**) |
+| D-06 | Imported audio **copied** into private app storage; original URI never stored; storage usage shown | **Approved, mandatory** (Q5) |
 | D-07 | Scheduled playback in a Kotlin foreground service with ExoPlayer; preview in Dart with `just_audio` | Proposed |
 | D-08 | `SCHEDULE_EXACT_ALARM` (user-granted on 31+), not `USE_EXACT_ALARM` | Proposed |
-| D-09 | `minSdk 24`, `targetSdk`/`compileSdk 36` | Owner requested; feasibility confirmed above |
+| D-09 | `minSdk 24`, `targetSdk`/`compileSdk 36` | **Approved**, subject to T1-02 dependency audit |
 | D-10 | CI: `flutter analyze`, Dart tests, Kotlin unit tests, debug APK build, emulator smoke tests on API 24 and 30 | Proposed |
-| D-11 | Pigeon for all Dart ↔ Kotlin calls; times as UTC epoch ms; notification text localised in Dart | Proposed |
-| D-12 | No third-party plugin on the alarm → playback path | Owner requirement |
-| D-13 | Headless Dart refresh from WorkManager as an optional enhancement; 30-day plan is the guarantee | Proposed |
+| D-11 | Pigeon for all Dart ↔ Kotlin calls; times as UTC epoch ms; notification text localised in Dart | **Approved** (Pigeon) |
+| D-12 | No third-party plugin on the alarm → playback path | **Approved** (owner requirement) |
+| D-13 | Refresh on app open and every relevant change is primary; headless Dart refresh every 12 h is an extra safety net; expiry warnings at 7 and 3 days | **Approved** |
+| D-14 | Athan has priority; alerts queued during an Athan and skipped if > 10 min late; Athan interrupts an alert (§6.6) | Proposed |
+| D-15 | Random file chosen by Kotlin at playback time, no consecutive repeat when 2+ files | **Approved** |
+| D-16 | Full-length playback with manual stop; audio settings configurable | **Approved** (Q7) |
+| D-17 | Custom alerts independent of Athan enable/disable settings | **Approved** (Q6) |
+| D-18 | Google Play publication is the 1.0 goal: Play-compliant permissions, privacy policy, signed AAB | **Approved** (Q8) |
 
 ## 13. Android permissions
 

@@ -1,6 +1,6 @@
 # Requirements
 
-Source of truth: the owner's project brief. This file restates it with IDs so tasks and reviews can reference each item. Items marked **[clarify]** are ambiguous and listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md#open-questions-for-the-owner).
+Source of truth: the owner's project brief plus the owner's decisions of 2026-12-02 (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md#open-questions-for-the-owner)). This file restates them with IDs so tasks and reviews can reference each item. No items are open.
 
 ## 1. Functional requirements
 
@@ -14,7 +14,9 @@ Source of truth: the owner's project brief. This file restates it with IDs so ta
 | FR-A4 | The user can delete a file from a folder. |
 | FR-A5 | The user can preview any file (play / stop). |
 | FR-A6 | Each folder is managed independently. |
-| FR-A7 | Imported files stay playable after app close, reboot, or the original file being moved or deleted on the phone. |
+| FR-A7 | **Mandatory:** importing copies the actual audio file into the app's private internal storage. The app manages its own copy and never stores only a reference, URI or link to the original. The Athan keeps working if the user moves, renames or deletes the original. |
+| FR-A8 | The user can see how much storage the recordings use: per file, per folder, and in total. |
+| FR-A9 | Deleting a recording removes the app's private copy and frees the space. |
 
 ### FR-B — Automatic Athan playback
 
@@ -22,12 +24,13 @@ Source of truth: the owner's project brief. This file restates it with IDs so ta
 |---|---|
 | FR-B1 | At each prayer time the app identifies the prayer, reads its folder, picks one file at random, and plays it. |
 | FR-B2 | Selection is independent per prayer. A folder with one file always plays that file. |
-| FR-B3 | The app should avoid always playing the same file (do not repeat the previous pick when the folder has 2+ files). |
+| FR-B3 | The random file is chosen **by the Kotlin engine at playback time**. The same recording is never played twice in a row for a prayer when 2 or more files are available. |
 | FR-B4 | Empty folder: no Athan is played; the user gets a notification that no sound is assigned. |
 | FR-B5 | Global enable/disable of automatic Athan. |
 | FR-B6 | Per-prayer enable/disable of automatic Athan. |
 | FR-B7 | A missing or unreadable file is skipped; another file from the folder is tried, else the user is notified. |
-| FR-B8 | The user can stop a playing Athan from the notification (and from the lock screen). |
+| FR-B8 | The full recording plays by default. The user can stop it manually from the notification, the lock screen, or the app. Audio settings (stream, volume, fade-in, vibration, optional maximum length) are configurable. |
+| FR-B9 | **Conflicts:** Athan has priority over custom alerts. An alert never interrupts an ongoing Athan; it is queued and plays after the Athan, or is skipped (and logged, with a notification) if it cannot start within 10 minutes of its scheduled time. An Athan stops a playing alert. Details: ARCHITECTURE §6.6. |
 
 ### FR-C — Prayer times (Umm Al-Qura)
 
@@ -41,7 +44,7 @@ Source of truth: the owner's project brief. This file restates it with IDs so ta
 | FR-C6 | API/network failures are handled gracefully with clear messages. |
 | FR-C7 | Latest times are cached so scheduling continues offline. |
 | FR-C8 | Show Hijri and Gregorian date. |
-| FR-C9 | **[clarify]** The brief says "retrieve using an API". Proposed: compute on device with a verified library, and use the Aladhan API (method 4 = Umm Al-Qura) to cross-check. See decision D-04. |
+| FR-C9 | Times are calculated **locally** with the Umm Al-Qura method. The Aladhan API (method 4 = Umm Al-Qura) is used **for verification only**, never as an automatic replacement (owner decision, Q2). |
 
 ### FR-D — Custom sound alerts
 
@@ -56,7 +59,7 @@ Source of truth: the owner's project brief. This file restates it with IDs so ta
 | FR-D7 | Alert sounds are independent of the five Athan folders. |
 | FR-D8 | List, add, edit, delete, enable/disable alerts. |
 | FR-D9 | Each list row shows name, prayer, timing, days, enabled toggle. |
-| FR-D10 | Alerts fire even when automatic Athan for that prayer is disabled (they are independent). **[clarify]** |
+| FR-D10 | Custom alerts operate independently of the Athan enable/disable settings (global and per prayer) (owner decision, Q6). |
 
 ### FR-E — Screens
 
@@ -83,5 +86,9 @@ Source of truth: the owner's project brief. This file restates it with IDs so ta
 | NFR-8 | **Privacy:** location stays on the device; no analytics; network used only for the optional cross-check and city search. |
 | NFR-9 | **Maintainability:** clean architecture, unit tests for time calculation, alert offset logic, random selection and scheduler planning. |
 | NFR-11 | **Portability:** Flutter UI and logic kept platform-neutral so iOS can be added later; Android reliability takes priority. |
-| NFR-12 | **No third-party Flutter plugin on the critical path** (alarm → playback); native Android APIs only there. |
+| NFR-12 | **No third-party Flutter plugin on the critical path** (alarm → playback); native Android APIs only there. The Kotlin engine never depends on Flutter being alive when an alarm fires. |
+| NFR-13 | **Transactional schedule updates:** Kotlin validates and persists the complete new schedule before acknowledging success; on failure the previous valid schedule is kept. |
+| NFR-14 | **Schedule freshness:** the schedule is refreshed on app open and whenever relevant settings or location change; a 12-hour background refresh is an extra safety net; the user is warned before the stored schedule expires. |
+| NFR-15 | **Reboot recovery** works entirely from Kotlin's persisted data. |
+| NFR-16 | **Play Store readiness:** 1.0 targets Google Play publication (compliant permissions, privacy policy, signed release bundle). |
 | NFR-10 | **No fake data** in the real scheduling path. |

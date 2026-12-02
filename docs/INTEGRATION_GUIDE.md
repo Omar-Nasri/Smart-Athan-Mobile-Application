@@ -44,6 +44,9 @@ The Pigeon contract in [ARCHITECTURE.md §8](ARCHITECTURE.md#8-flutter--kotlin-c
 - Times are UTC epoch milliseconds. File paths are absolute paths in the app sandbox.
 - Kotlin never reads the drift database, and Dart never reads the native store. Data crosses only through the contract.
 - Notification text is sent localised from Dart.
+- `replacePlan` is transactional: Kotlin validates and persists the whole plan before returning `PlanResult.accepted = true`; on any failure it returns `accepted = false` with `errors` and keeps the previous plan. Dart must never assume success without `accepted == true`.
+- Kotlin, not Dart, chooses the random Athan file at playback time. Dart sends the full candidate list; it must not pre-pick.
+- Audio files referenced in a plan must be inside the app's private audio directory. Kotlin rejects any other path.
 
 **Integration rule:** any Dart code that changes something affecting the schedule (alerts, settings, sounds, location, day change) calls `ScheduleSync.sync(reason)`. Nobody else calls `BackgroundEngine.replacePlan`, and nothing but T4's `AlarmArmer` touches `AlarmManager`.
 
