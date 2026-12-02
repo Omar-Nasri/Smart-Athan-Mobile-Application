@@ -1,0 +1,8 @@
+{
+  "contractVersion": 1,
+  "kinds": ["ATHAN", "ALERT", "EMPTY_FOLDER_NOTICE"],
+  "prayers": ["FAJR", "DHUHR", "ASR", "MAGHRIB", "ISHA"],
+  "outcomes": ["played", "stopped_by_user", "empty", "file_missing", "skipped_late", "interrupted", "failed"],
+  "permissionStates": ["granted", "denied", "not_required", "unknown"],
+  "streams": ["alarm", "media"]
+}
