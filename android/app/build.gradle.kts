@@ -54,6 +54,7 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
+        }
     }
 
     testOptions {
