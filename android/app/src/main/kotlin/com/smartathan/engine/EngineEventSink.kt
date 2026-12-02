@@ -1,5 +1,10 @@
 package com.smartathan.engine
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
 /**
  * Kotlin -> Dart events. Abstracted from the generated [EngineEvents] class so
  * engine code can be unit-tested on the JVM without a Flutter engine.
@@ -13,10 +18,23 @@ interface EngineEventSink {
     fun eventFired(entry: FireLogEntry)
 }
 
-/** Forwards to the Pigeon-generated [EngineEvents]; delivery errors are ignored on purpose. */
-class PigeonEventSink(private val events: EngineEvents) : EngineEventSink {
-    override fun echo(token: String) = events.onEcho(token) { }
-    override fun playbackStateChanged(state: PlaybackState) = events.onPlaybackStateChanged(state) { }
-    override fun permissionChanged(status: PermissionStatus) = events.onPermissionChanged(status) { }
-    override fun eventFired(entry: FireLogEntry) = events.onEventFired(entry) { }
+/**
+ * Forwards to the Pigeon-generated [EngineEvents], whose methods are suspend
+ * functions (Pigeon 30). Each event is sent from the main thread, as the
+ * platform channel requires, without blocking the caller. Delivery errors
+ * (e.g. the Flutter UI is gone) are ignored on purpose: events are
+ * best-effort and nothing in the engine depends on them.
+ */
+class PigeonEventSink(
+    private val events: EngineEvents,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) : EngineEventSink {
+    private fun send(block: suspend () -> Unit) {
+        scope.launch { runCatching { block() } }
+    }
+
+    override fun echo(token: String) = send { events.onEcho(token) }
+    override fun playbackStateChanged(state: PlaybackState) = send { events.onPlaybackStateChanged(state) }
+    override fun permissionChanged(status: PermissionStatus) = send { events.onPermissionChanged(status) }
+    override fun eventFired(entry: FireLogEntry) = send { events.onEventFired(entry) }
 }

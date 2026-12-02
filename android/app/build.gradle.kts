@@ -75,6 +75,8 @@ flutter {
 dependencies {
     // Native engine (T4). Versions audited for minSdk 24 in ARCHITECTURE §9.
     implementation("androidx.core:core-ktx:1.17.0")
+    // Required by the Pigeon-generated Kotlin code (EngineEvents uses suspend functions).
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.work:work-runtime-ktx:2.10.3")
 
