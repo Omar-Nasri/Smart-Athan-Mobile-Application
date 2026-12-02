@@ -59,12 +59,20 @@ jobs:
       - name: Kotlin unit tests
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --stacktrace
-      - name: Check merged manifest minSdk
+      - name: Check merged manifest minSdk / targetSdk
         run: |
-          set -e
-          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
-          "$AAPT" dump badging build/app/outputs/flutter-apk/app-debug.apk | tee badging.txt | grep -E "package:|sdkVersion|targetSdkVersion"
-          grep -q "sdkVersion:'24'" badging.txt
+          set -euo pipefail
+          AAPT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2"
+          "$AAPT" dump xmltree --file AndroidManifest.xml build/app/outputs/flutter-apk/app-debug.apk > manifest.txt
+          grep -E "minSdkVersion|targetSdkVersion" manifest.txt
+          grep -qE "minSdkVersion\(0x[0-9a-f]+\)=(24|\(type 0x10\)0x18)$" manifest.txt
+          grep -qE "targetSdkVersion\(0x[0-9a-f]+\)=(36|\(type 0x10\)0x24)$" manifest.txt
+      - name: Kotlin unit test summary
+        if: always()
+        run: |
+          for f in build/app/test-results/testDebugUnitTest/*.xml; do
+            grep -o '<testsuite [^>]*>' "$f" | grep -oE 'name="[^"]+"|tests="[0-9]+"|failures="[0-9]+"|errors="[0-9]+"' | tr '\n' ' '; echo
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: smart-athan-debug-apk
@@ -74,7 +82,9 @@ jobs:
         if: always()
         with:
           name: kotlin-test-report
-          path: build/app/reports/tests/
+          path: |
+            build/app/reports/tests/
+            build/app/test-results/
           if-no-files-found: ignore
 
   emulator:
