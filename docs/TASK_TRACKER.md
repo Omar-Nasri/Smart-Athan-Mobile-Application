@@ -1,78 +1,86 @@
 # Task Tracker
 
 Statuses: **Not Started · In Progress · Under Review · Blocked · Completed**.
-A task is *Completed* only when its PR is merged **and** its acceptance criteria are verified (CI green + reviewer check; device-only criteria verified on a real phone). The *Verified* column records how.
+A task is *Completed* only when its PR is merged **and** its acceptance criteria are verified (CI green + reviewer check; device-only criteria verified on the owner's Redmi Note 8 Pro, Android 11). The *Verified* column records how.
+
+Revision 2 (2026-12-02): re-planned for **Flutter + Kotlin**.
 
 ## 1. Development threads
 
-| Thread | Name | Owns (packages / files) | Starts after |
-|---|---|---|---|
-| PM | Project manager (this thread) | `docs/`, reviews, task register, hand-offs | — |
-| T1 | Foundation & design system | Gradle, CI, `core/*`, `navigation/`, `SmartAthanApp`, manifest skeleton, `strings.xml` skeleton | Approval |
-| T2 | Prayer times & location | `feature/prayertimes/*` (incl. Home screen) | T1 merged |
-| T3 | Audio library & playback | `audio/*`, `feature/athan/*` | T1 merged |
-| T4 | Scheduling & background engine | `scheduling/*`, `feature/settings/*`, permission/onboarding flow | T1 merged |
-| T5 | Custom alerts | `feature/alerts/*` | T1 merged |
-| PM (+ owner) | Integration & QA | End-to-end wiring fixes, device test plan, release build | T2–T5 merged |
+| Thread | Name | Language | Owns | Starts after |
+|---|---|---|---|---|
+| PM | Project manager (this thread) | — | `docs/`, reviews, task register, integration, QA | — |
+| T1 | Foundation & contract | Dart + Kotlin + CI | Flutter project, `core/*` (theme, l10n, router, drift schema, models), `pigeons/engine_api.dart`, `platform/background_engine.dart` + fake, Android Gradle/manifest skeleton, CI | Approval |
+| T2 | Prayer times & location | Dart | `features/prayer_times/*` (calculator, location, cache, Home, location picker) | T1 merged |
+| T3 | Audio library | Dart | `features/athan_sounds/*`, shared audio importer, preview player, alert-sound library data layer | T1 merged |
+| T4 | Native Android engine | Kotlin | `android/…/engine/*`, manifest entries for receivers/service, `platform/android_background_engine.dart` | T1 merged |
+| T5 | Alerts, planner & settings | Dart | `features/alerts/*`, `scheduling/*` (EventPlanner, ScheduleSync), `features/settings/*` (settings, onboarding, permissions UI) | T1 merged |
 
-T2, T3, T4 and T5 run **in parallel** against the interfaces T1 defines. Five development threads keeps each scope small and avoids two threads editing the same package. Integration and QA stay in the PM thread so one place owns the whole picture.
+**What changed from revision 1:** all Kotlin work moved into **T4**, so one thread owns the whole native engine: alarms, receivers, reboot recovery, playback service, permissions and OEM handling. Playback moved there from T3, and the Settings/permissions UI moved to T5 because it is now Dart. The planner moved to T5 because it is Dart and depends on alerts. T3 is now Dart-only. Five development threads remain.
+
+**Interfaces between threads:** T4 implements the Pigeon contract that T1 writes. T5 calls it only through `BackgroundEngine`. T2, T3 and T5 build against T1's fakes until the real implementations land.
 
 ## 2. Roadmap
 
 | Phase | Content | Exit criterion |
 |---|---|---|
-| 1 Analysis | This proposal, requirements with IDs, open questions | Owner approves proposal and answers Q1–Q6 |
-| 2 Architecture | ARCHITECTURE.md decisions approved; T1 codifies interfaces | D-01…D-10 approved, T1 merged |
-| 3 UI/UX | Design system and screen layouts (in T1, refined per feature) | Owner reviews screenshots of the shell and themes |
-| 4 Implementation | T2–T5 in parallel | All feature PRs merged, CI green |
-| 5 Integration | Wire real implementations, remove fakes, resolve conflicts | App runs end to end on emulator |
-| 6 Testing | Unit tests in CI; device test plan (background, locked, recents, reboot, Doze, Android 10/13/14/15) | Device test checklist signed off by owner |
-| 7 Delivery | README build/run guide, signed release APK/AAB, final docs | Owner acceptance |
+| 1 Analysis | Requirements, open questions | Owner approves and answers remaining questions |
+| 2 Architecture | ARCHITECTURE rev 2; T1 codifies schema, models, Pigeon contract | D-01…D-13 approved, T1 merged |
+| 3 UI/UX | Theme and screen shell in T1, refined per feature | Owner reviews screenshots |
+| 3b **Reliability spike** | T4-01…T4-05 first: Athan fires and plays on the Redmi with app swiped away and screen locked, and after reboot | Owner confirms on device **before** feature UI work goes deep |
+| 4 Implementation | T2, T3, T4 (rest), T5 in parallel | All feature PRs merged, CI green |
+| 5 Integration | Replace fakes, end-to-end wiring | Full flow on emulator |
+| 6 Testing | Dart + Kotlin unit tests; emulators API 24/30/33/34/36; device checklist on Redmi | Device checklist signed off |
+| 7 Delivery | README build/run guide, release APK, final docs | Owner acceptance |
 
 ## 3. Task register
 
 | ID | Task | Thread | Depends on | Priority | Status | Acceptance criteria | Verified |
 |---|---|---|---|---|---|---|---|
-| PM-01 | Requirements analysis, architecture proposal, central docs | PM | — | P0 | Under Review | Owner approves the docs PR and answers open questions | — |
-| T1-01 | Gradle project, version catalog, Hilt, minSdk 26 / target 36 | T1 | PM-01 | P0 | Not Started | `./gradlew assembleDebug` succeeds in CI | — |
-| T1-02 | GitHub Actions CI (build, lint, unit tests) | T1 | T1-01 | P0 | Not Started | CI runs on every PR and blocks on failure | — |
-| T1-03 | Core models (`Prayer`, `PrayerTimes`, `AppLocation`, `AlertOffset`, `WeekDays`) | T1 | T1-01 | P0 | Not Started | Matches INTEGRATION_GUIDE §2, unit tests for `WeekDays` mask | — |
-| T1-04 | Room database with all tables, DAOs, schema export | T1 | T1-03 | P0 | Not Started | Schema JSON exported; DAO tests pass | — |
-| T1-05 | `SettingsRepository` (DataStore) with all keys | T1 | T1-03 | P0 | Not Started | Read/write tests pass | — |
-| T1-06 | Domain interfaces + in-memory fakes for parallel threads | T1 | T1-03 | P0 | Not Started | Interfaces in INTEGRATION_GUIDE compile, fakes bound by a debug Hilt module | — |
-| T1-07 | Design system (colours, typography, Arabic font, components, light/dark) | T1 | T1-01 | P0 | Not Started | Preview screenshots in PR, owner OK | — |
-| T1-08 | Navigation shell, bottom bar, placeholder screens, RTL + language switch | T1 | T1-07 | P0 | Not Started | App launches; Arabic mirrors correctly | — |
-| T1-09 | Manifest skeleton (permissions, receivers/service declared as stubs, notification channels) | T1 | T1-01 | P0 | Not Started | Matches ARCHITECTURE §8 | — |
-| T2-01 | `PrayerTimesCalculator` with Umm Al-Qura + Ramadan Isha +30 | T2 | T1-06 | P0 | Not Started | Unit tests match Aladhan `method=4` for Makkah, Riyadh, Cairo, London on 6+ dates incl. a Ramadan date, ±1 min | — |
-| T2-02 | `LocationRepository`: GPS (coarse), manual city list, Geocoder search, time zone | T2 | T1-06 | P0 | Not Started | Works with permission denied (manual path) | — |
-| T2-03 | `PrayerTimesRepository` + `prayer_day` cache (30 days), refresh on date/location/tz change | T2 | T2-01, T2-02 | P0 | Not Started | Offline after first run still yields times | — |
-| T2-04 | Aladhan cross-check client and error handling | T2 | T2-03 | P2 | Not Started | Network failure never breaks the UI; diff logged | — |
-| T2-05 | Home screen (dates, location, five times, next prayer + countdown, Athan status, shortcuts) | T2 | T2-03, T1-08 | P0 | Not Started | Meets FR-E1, both languages | — |
-| T2-06 | Location picker screen | T2 | T2-02 | P1 | Not Started | Search + list + use GPS | — |
-| T3-01 | `AudioImporter` + `AudioFileStore` (copy, hash, duration, per-file errors) | T3 | T1-06 | P0 | Not Started | Multi-select import; duplicates rejected; survives source deletion | — |
-| T3-02 | `AthanSoundRepository` | T3 | T3-01, T1-04 | P0 | Not Started | CRUD tests | — |
-| T3-03 | `RandomSoundPicker` (no immediate repeat, skips missing files) | T3 | T3-02 | P0 | Not Started | Unit tests: 1 file, N files, missing files, empty | — |
-| T3-04 | `PreviewPlayer` | T3 | T1-06 | P0 | Not Started | Single preview at a time, stops on leave | — |
-| T3-05 | `PlaybackService` (foreground, ExoPlayer, Stop action, focus, fade-in, max duration, queue) | T3 | T1-09 | P0 | Not Started | Plays with screen locked; Stop works from lock screen | — |
-| T3-06 | Athan Sounds screen + folder detail | T3 | T3-02, T3-04, T1-08 | P0 | Not Started | Meets FR-E2, FR-E3 | — |
-| T4-01 | `EventPlanner` (pure, 48 h window, weekday of trigger moment) | T4 | T1-06 | P0 | Not Started | Unit tests: before/after offsets across midnight, disabled flags, Ramadan, DST zone | — |
-| T4-02 | `AlarmScheduler` diff + `scheduled_alarm` table | T4 | T4-01, T1-04 | P0 | Not Started | Re-running schedule twice yields no duplicates (Robolectric) | — |
-| T4-03 | Receivers: alarm, boot, package replaced, time/tz change, exact-alarm permission change | T4 | T4-02 | P0 | Not Started | Reboot restores alarms on device | — |
-| T4-04 | WorkManager safety-net re-plan | T4 | T4-02 | P1 | Not Started | Periodic job registered once | — |
-| T4-05 | Permissions & onboarding flow (notifications, exact alarm, battery optimisation, OEM guidance) | T4 | T1-08 | P0 | Not Started | Each permission state reflected in Settings | — |
-| T4-06 | Settings screen | T4 | T4-05, T1-05 | P0 | Not Started | Meets FR-E6 | — |
-| T5-01 | `AlertSoundRepository` (shared alert-sound library using T3's importer interface) | T5 | T1-06 | P0 | Not Started | One sound reusable by many alerts; deletion blocked while in use | — |
-| T5-02 | `AlertRepository` + validation | T5 | T1-04 | P0 | Not Started | Name non-blank, ≥1 day, minutes 0–180, sound required | — |
-| T5-03 | Custom Alerts list screen | T5 | T5-02, T1-08 | P0 | Not Started | Meets FR-E4, FR-D9 | — |
-| T5-04 | Add/Edit Alert screen | T5 | T5-01, T5-02 | P0 | Not Started | Meets FR-E5; preview works | — |
-| PM-02 | Review each thread's PR and hand-off report | PM | T2–T5 PRs | P0 | Not Started | Review notes recorded in DEVELOPMENT_LOG | — |
-| PM-03 | Integration: replace fakes, end-to-end wiring | PM | T2–T5 | P0 | Not Started | Debug app runs full flow on emulator | — |
-| PM-04 | Device test plan + owner run | PM + owner | PM-03 | P0 | Not Started | All NFR-1 scenarios pass on owner's phone | — |
-| PM-05 | README build/run guide, release build, final docs | PM | PM-04 | P0 | Not Started | Owner can build and install from the guide | — |
+| PM-01 | Requirements, architecture, central docs (rev 1) | PM | — | P0 | Completed (superseded) | Owner reviewed; stack change requested | Owner review |
+| PM-01b | Revised architecture for Flutter + Kotlin | PM | PM-01 | P0 | Under Review | Owner approves revision 2 | — |
+| T1-01 | Flutter project, pinned Flutter version, `minSdk 24`, `targetSdk 36`, app id, flavors (debug/release) | T1 | PM-01b | P0 | Not Started | `flutter build apk --debug` succeeds in CI | — |
+| T1-02 | Dependency audit for API 24 (every plugin + native lib) | T1 | T1-01 | P0 | Not Started | Table of versions and min SDKs in ARCHITECTURE §9; no plugin above 24 | — |
+| T1-03 | CI: analyze, Dart tests, Kotlin unit tests, APK build, emulator smoke test on API 24 and 30 | T1 | T1-01 | P0 | Not Started | Runs on every PR, blocks on failure | — |
+| T1-04 | Core models + drift schema (all tables, migrations, tests) | T1 | T1-01 | P0 | Not Started | Schema matches ARCHITECTURE §5; DAO tests pass | — |
+| T1-05 | Pigeon contract `engine_api.dart` + generated code + `BackgroundEngine` interface + fake | T1 | T1-01 | P0 | Not Started | Matches ARCHITECTURE §8; compiles on both sides; Kotlin stub returns safe defaults | — |
+| T1-06 | Theme, typography (Arabic font), shared widgets, light/dark | T1 | T1-01 | P0 | Not Started | Screenshots in PR, owner OK | — |
+| T1-07 | Router shell, bottom navigation, placeholder screens, en/ar + RTL switch | T1 | T1-06 | P0 | Not Started | Arabic mirrors correctly | — |
+| T1-08 | Riverpod providers for repositories with fakes | T1 | T1-04, T1-05 | P0 | Not Started | Feature threads can run screens on fakes | — |
+| T4-01 | `ScheduleStore` (device-protected SQLite) + `EngineApiImpl.replacePlan` | T4 | T1-05 | P0 | Not Started | Same plan twice → identical store; Robolectric tests | — |
+| T4-02 | `AlarmArmer` (next 20, diff, stable request codes, `setAlarmClock`, fallback when exact denied) | T4 | T4-01 | P0 | Not Started | No duplicates after repeated arming; API 24 and 34 emulator pass | — |
+| T4-03 | `AlarmReceiver` + `PlaybackService` (ExoPlayer, foreground, Stop, focus, fade-in, max length, queue) | T4 | T4-02 | P0 | Not Started | Plays with screen locked and app swiped away on Redmi (Android 11) | — |
+| T4-04 | `SoundPicker` (random, no immediate repeat, skips missing) + empty-folder notice + `fire_log` | T4 | T4-03 | P0 | Not Started | Unit tests for 0/1/N/missing files | — |
+| T4-05 | `BootReceiver` / `SystemChangeReceiver` re-arm | T4 | T4-02 | P0 | Not Started | Reboot on Redmi restores alarms (with MIUI autostart on) | — |
+| T4-06 | Permissions + OEM helpers (exact alarm, notifications, battery, MIUI autostart intents) | T4 | T1-05 | P0 | Not Started | Status correct on API 24, 30, 33, 34 emulators and Redmi | — |
+| T4-07 | `SafetyNetWorker` + headless Dart refresh entry point | T4 | T4-02, T5-04 | P1 | Not Started | Plan refreshed with app closed (emulator); failure leaves old plan intact | — |
+| T4-08 | `android_background_engine.dart` (real `BackgroundEngine` implementation) | T4 | T1-05 | P0 | Not Started | Replaces fake in release build | — |
+| T2-01 | Umm Al-Qura calculator (`adhan` Dart) + Ramadan Isha +30 | T2 | T1-04 | P0 | Not Started | Unit tests match Aladhan `method=4` for Makkah, Riyadh, Cairo, London on 6+ dates incl. Ramadan, ±1 min | — |
+| T2-02 | Location: GPS (coarse), city list, search, time zone | T2 | T1-08 | P0 | Not Started | Works with permission denied | — |
+| T2-03 | Prayer-days cache (30 days) + refresh on date/location/tz change | T2 | T2-01, T2-02 | P0 | Not Started | Works offline after first run | — |
+| T2-04 | Aladhan cross-check client | T2 | T2-03 | P2 | Not Started | Network failure never breaks UI | — |
+| T2-05 | Home screen (Hijri + Gregorian, location, times, next prayer + countdown, Athan status, shortcuts) | T2 | T2-03, T1-07 | P0 | Not Started | Meets FR-E1 in both languages | — |
+| T2-06 | Location picker screen | T2 | T2-02 | P1 | Not Started | Search + list + GPS | — |
+| T3-01 | Audio importer (picker, copy, hash, duration, per-file errors) | T3 | T1-04 | P0 | Not Started | Multi-select; duplicates rejected; survives source deletion | — |
+| T3-02 | Athan sounds repository | T3 | T3-01 | P0 | Not Started | CRUD tests | — |
+| T3-03 | Alert-sound library repository (shared, reusable, delete blocked while in use) | T3 | T3-01 | P0 | Not Started | Tests | — |
+| T3-04 | Preview player (`just_audio`) | T3 | T1-08 | P0 | Not Started | One preview at a time | — |
+| T3-05 | Athan Sounds screen + folder detail (incl. "file missing" state) | T3 | T3-02, T3-04, T1-07 | P0 | Not Started | Meets FR-E2, FR-E3 | — |
+| T5-01 | Alerts repository + validation | T5 | T1-04 | P0 | Not Started | Name, ≥1 day, 0–180 min, sound required | — |
+| T5-02 | Alerts list screen | T5 | T5-01, T1-07 | P0 | Not Started | Meets FR-E4 | — |
+| T5-03 | Add/Edit alert screen (sound pick/preview via T3) | T5 | T5-01, T3-03, T3-04 | P0 | Not Started | Meets FR-E5 | — |
+| T5-04 | `EventPlanner` (30 days, weekday of trigger, Ramadan, empty folders) | T5 | T1-04 | P0 | Not Started | Unit tests incl. offsets across midnight and DST zone | — |
+| T5-05 | `ScheduleSync` + all sync triggers | T5 | T5-04, T1-05 | P0 | Not Started | Every schedule-affecting change calls sync once | — |
+| T5-06 | Settings screen + onboarding + permissions/background guide (incl. MIUI steps) | T5 | T1-07, T1-05 | P0 | Not Started | Meets FR-E6 | — |
+| PM-02 | Review every PR and hand-off report | PM | T1–T5 | P0 | Not Started | Notes in DEVELOPMENT_LOG | — |
+| PM-03 | Integration: real engine, remove fakes, end-to-end | PM | T2–T5 | P0 | Not Started | Full flow on emulator | — |
+| PM-04 | Device test plan; owner runs it on the Redmi | PM + owner | PM-03 | P0 | Not Started | All NFR-1 scenarios pass | — |
+| PM-05 | README build/install guide, release APK, final docs | PM | PM-04 | P0 | Not Started | Owner builds and installs from guide | — |
 
 ## 4. What goes first
 
-1. **PM-01** — owner approves this proposal (now).
-2. **T1-01 → T1-09** — everything else depends on the shared models, database, interfaces and navigation shell.
-3. **T2, T3, T4, T5 in parallel.** Within them, the highest-risk items first: T4-01/T4-02/T4-03 (scheduling) and T3-05 (playback service), then T2-01 (Umm Al-Qura accuracy).
-4. **PM-03/PM-04** integration and device testing.
+1. **PM-01b**: owner approves revision 2.
+2. **T1** (single thread): project, dependency audit for API 24, CI, schema, Pigeon contract, theme, router.
+3. **T4-01 → T4-05 reliability spike** right after T1, tested on the Redmi. It proves the riskiest part (alarm fires and plays with the app closed, locked screen, after reboot, under MIUI) before most UI is built. Meanwhile **T2, T3, T5** start on fakes.
+4. Rest of T4, T2, T3, T5 in parallel.
+5. **PM-03 / PM-04** integration and device testing.

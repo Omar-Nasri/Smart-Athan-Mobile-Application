@@ -76,10 +76,12 @@ Source of truth: the owner's project brief. This file restates it with IDs so ta
 | NFR-1 | **Reliability:** scheduled events fire within ±1 minute when app is backgrounded, removed from recents, screen locked, device in Doze, and after reboot. |
 | NFR-2 | **No duplicates:** at most one alarm per event; rescheduling replaces, never adds. |
 | NFR-3 | **Persistence:** all data survives app restart, update, and reboot. |
-| NFR-4 | **Compatibility:** Android 8.0 (API 26) to Android 16 (API 36). Correct handling of API 31+ exact alarms, API 33+ notifications, API 34+ foreground-service types and full-screen intents, API 35+ boot restrictions. |
+| NFR-4 | **Compatibility:** Android 7.0 (API 24) to Android 16 (API 36). Android 6.0 and older are not supported. Must be tested on Android 11 (owner's Redmi Note 8 Pro, MIUI) and on emulators for API 24, 30, 33, 34 and 36. Correct handling of API 31+ exact alarms, API 33+ notifications, API 34+ foreground-service types, API 35+ boot restrictions. |
 | NFR-5 | **Localisation:** Arabic and English, full RTL mirroring, Arabic-Indic digits optional. |
 | NFR-6 | **UX quality:** Material 3, consistent design system, Islamic-inspired but restrained, light/dark themes, smooth transitions, accessible touch targets and contrast. |
 | NFR-7 | **Battery:** no polling or long-running services; the app is idle between alarms. |
 | NFR-8 | **Privacy:** location stays on the device; no analytics; network used only for the optional cross-check and city search. |
 | NFR-9 | **Maintainability:** clean architecture, unit tests for time calculation, alert offset logic, random selection and scheduler planning. |
+| NFR-11 | **Portability:** Flutter UI and logic kept platform-neutral so iOS can be added later; Android reliability takes priority. |
+| NFR-12 | **No third-party Flutter plugin on the critical path** (alarm → playback); native Android APIs only there. |
 | NFR-10 | **No fake data** in the real scheduling path. |

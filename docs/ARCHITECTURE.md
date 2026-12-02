@@ -1,209 +1,247 @@
 # Architecture
 
-> Status: **Proposed.** Decisions marked *Proposed* become *Approved* once the owner signs off. After approval, no thread may change them without a review by the project-manager thread (see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)).
+> Status: **Revision 2, proposed.** Revision 1 (native Kotlin + Compose) was replaced at the owner's request on 2026-12-02 by **Flutter (Dart) + native Kotlin**. Decisions marked *Proposed* become *Approved* once the owner signs off. After approval, no thread may change them without a review by the project-manager thread (see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)).
 
-## 1. Technology stack
+## 0. Summary
 
-| Concern | Choice | Why |
+- **Flutter (Dart)** owns everything the user sees and all app logic: screens, navigation, Athan folder management, custom alerts, settings, prayer-time calculation, the database, and **planning** which events should fire when.
+- **Kotlin (native Android)** owns everything that must work when Flutter is not running: exact alarms, receivers, reboot recovery, the foreground playback service, random file choice at fire time, notifications, permissions and OEM settings.
+- They talk through **Pigeon**-generated, type-safe platform channels. Dart sends native a complete **schedule plan** for the next 30 days. From then on, native fires alarms, plays audio, and restores after reboot **without starting the Flutter engine**.
+- No third-party Flutter plugin sits on the critical path (alarm → playback). Plugins are used only for UI-time features (file picker, preview player, location, storage paths).
+
+## 1. Comparison with revision 1 (native Kotlin)
+
+| Criterion | Rev 1: Native Kotlin + Compose | Rev 2: Flutter + Kotlin |
 |---|---|---|
-| Platform | Native Android | Background alarms, foreground services and boot handling are Android-specific. Native gives direct, well-documented control of them. |
-| Language | Kotlin 2.x | Official Android language, coroutines and Flow. |
-| UI | Jetpack Compose + Material 3 | Modern declarative UI, built-in RTL support, theming, animations. |
-| Navigation | Navigation Compose (type-safe routes) | Standard, supports deep links from notifications. |
-| DI | Hilt | Standard for Android; works with WorkManager, services and receivers. |
-| Database | Room (SQLite) | Relational data (sounds, alerts, scheduled alarms), migrations, Flow queries. |
-| Preferences | Jetpack DataStore (Preferences) | Settings; async, safe. |
-| Concurrency | Coroutines + Flow | |
-| Prayer times | `com.batoulapps.adhan:adhan2` (Adhan Kotlin) with `CalculationMethod.UMM_AL_QURA` | Open-source, widely used, offline, deterministic. |
-| Prayer-time cross-check | Aladhan REST API, `method=4` (Umm Al-Qura University, Makkah) via Retrofit + kotlinx.serialization | Real API for verification and the "API" requirement; see D-04. |
-| Hijri date | `java.time.chrono.HijrahDate` (Umm Al-Qura calendar, built into Android 8+) | No extra dependency, same calendar authority. |
-| Location | Fused Location Provider (Play Services), coarse; bundled city list (JSON) + Android `Geocoder` search | Coarse location is enough for prayer times (±1 min). |
-| Scheduling | `AlarmManager.setAlarmClock()` with exact-alarm permission; WorkManager daily safety net | Only exact alarms meet the ±1 minute requirement in Doze. |
-| Audio | Media3 ExoPlayer inside a `mediaPlayback` foreground service | Background-safe playback, audio focus, notification controls. |
-| Metadata | `MediaMetadataRetriever` | Duration and title of imported files. |
-| Fonts | IBM Plex Sans Arabic (Arabic + Latin), bundled | Readable Arabic, matching Latin glyphs. *Proposed; Noto Naskh Arabic is the alternative.* |
-| Build | Gradle (Kotlin DSL) + version catalog, AGP 8.x | |
-| SDK levels | `minSdk 26`, `targetSdk`/`compileSdk 36` | Android 8.0+ covers >95% of active devices. |
-| Tests | JUnit, Turbine, Robolectric for receivers, Compose UI tests | |
-| CI | GitHub Actions: build, lint, unit tests on every PR | Gives every thread a shared, objective "it builds" check. |
+| Background reliability (alarms, boot, playback) | Native | **Same**: the alarm → playback path is pure Kotlin in both |
+| Future iOS | Full rewrite of UI and logic | UI, logic, database and planner reused; only the native engine is written again for iOS |
+| UI development speed, hot reload | Good | Better |
+| Languages and toolchains | 1 (Kotlin, Gradle) | 2 (Dart + Kotlin, Flutter + Gradle) |
+| Logic shared between UI and background | Direct calls | Across a channel; the plan must be computed in Dart and handed to native |
+| Behaviour when the app has not been opened for a long time | Native re-plans itself every day | Native runs on the last plan (30 days); after that it needs the app opened, or a background Dart refresh (see §6.5) |
+| APK size | ~8–12 MB | ~18–25 MB (Flutter engine) |
+| Minimum Android | 26 proposed | 24 requested; feasible (see §9) |
+| Testing | JUnit/Robolectric/Compose | Dart unit + widget tests, Kotlin JUnit/Robolectric, emulator smoke tests |
+| Overall risk | Lower | Slightly higher (two codebases, contract to keep in sync), and acceptable with the safeguards below |
 
-## 2. Application architecture
+**Verdict:** Flutter + Kotlin is a sound choice for these goals, **provided** the rules in §2 hold. The extra cost is a second language and a channel contract. Reliability is not reduced, because the part that must be reliable stays native.
 
-Single Gradle module `:app`, organised **by feature**, each feature split into `data / domain / ui`. A multi-module build is not needed at this size and would slow down every thread.
+## 2. Non-negotiable rules for this architecture
+
+1. The fire path (AlarmManager → receiver → foreground service → audio) is **Kotlin only** and never waits for Dart.
+2. Native persists its own copy of the schedule, so it can restore after reboot without Flutter.
+3. Dart is the single source of truth for *what* should happen (prayer times, alerts, settings). Native is the single source of truth for *what is armed* in AlarmManager.
+4. Every Dart change that affects the schedule ends with one call: `ScheduleSync.sync(reason)`. Nothing else talks to the scheduler.
+5. Only the platform-neutral Dart interface `BackgroundEngine` is used by app code. The Android implementation sits behind it, so iOS can add its own later.
+
+## 3. Technology stack
+
+### Flutter side
+
+| Concern | Choice | Notes |
+|---|---|---|
+| SDK | Flutter stable (pinned in `.fvmrc` / CI), Dart 3 | T1 pins the exact version |
+| State management | Riverpod (`flutter_riverpod`) | Testable, no global singletons |
+| Navigation | `go_router` | Typed routes, deep links from notifications |
+| Database | `drift` (SQLite) | Type-safe queries, migrations, streams |
+| Settings | Stored in drift (`settings` table) | One storage system, transactional with data |
+| Prayer times | `adhan` (Dart port of the Adhan library), `CalculationMethod.umm_al_qura` | Offline, same algorithm family as rev 1 |
+| Cross-check | Aladhan REST API, `method=4`, via `dio` | Verification and tests only |
+| Hijri date | `hijri` package (Umm Al-Qura tables) | Pure Dart, no `java.time` dependency |
+| Time zones | `timezone` + `flutter_timezone` | Needed when the manual city is in another zone |
+| Location | `geolocator` (coarse) + bundled city list + `geocoding` search | UI-time only |
+| File picking | `file_picker` (system picker) | UI-time only; files are copied, see §7 |
+| Preview playback | `just_audio` | UI-time only, not used for scheduled playback |
+| Localisation | `flutter_localizations` + `intl`, ARB files (en, ar) | RTL automatic with `Directionality` |
+| Fonts | IBM Plex Sans Arabic, bundled | |
+| Native bridge | `pigeon` (code generation) | Type-safe Dart ↔ Kotlin API |
+
+Each plugin must support `minSdk 24`; T1 verifies and records the versions (task T1-02).
+
+### Android native side (`android/app/src/main/kotlin/…/engine/`)
+
+| Concern | Choice | Notes |
+|---|---|---|
+| Language | Kotlin 2.x | |
+| Alarms | `AlarmManager.setAlarmClock()` (API 21+), exact-alarm permission on API 31+ | Highest-priority alarm, survives Doze |
+| Playback | Media3 ExoPlayer in a foreground `Service` | `foregroundServiceType="mediaPlayback"` on API 29+ |
+| Schedule store | Small SQLite DB (`SQLiteOpenHelper`, no Room) in **device-protected storage** | Readable right after reboot; minimal dependency |
+| Notifications | `NotificationCompat`, channels on API 26+ | |
+| Periodic safety net | WorkManager (API 14+) | Re-arms alarms every 12 h; optional Dart refresh (§6.5) |
+| Time | Epoch milliseconds only | Avoids `java.time` (API 26) on API 24–25 |
+
+## 4. Project structure
 
 ```
-UI (Compose screens + ViewModels, StateFlow)
-        │ calls
-Domain  (use cases, pure Kotlin models, interfaces)
-        │ implemented by
-Data    (Room DAOs, DataStore, file storage, Aladhan client, location)
-        │
-Platform (AlarmManager, BroadcastReceivers, PlaybackService, WorkManager)
+smart_athan/
+├── lib/
+│   ├── main.dart, app.dart
+│   ├── core/          theme/, l10n/, router/, database/ (drift), models/, utils/
+│   ├── features/
+│   │   ├── prayer_times/   data (calculator, location, cache) · domain · ui (home, location picker)
+│   │   ├── athan_sounds/   data (repository, importer) · ui (folders, folder detail)
+│   │   ├── alerts/         data · domain · ui (list, edit)
+│   │   └── settings/       ui (settings, onboarding, permissions)
+│   ├── scheduling/    event_planner.dart (pure), schedule_sync.dart
+│   └── platform/      background_engine.dart (interface), android_background_engine.dart, pigeon/ (generated)
+├── pigeons/engine_api.dart                (Pigeon contract source)
+├── android/app/src/main/kotlin/com/smartathan/
+│   ├── MainActivity.kt
+│   └── engine/   EngineApiImpl.kt, ScheduleStore.kt, AlarmArmer.kt, AlarmReceiver.kt,
+│                 BootReceiver.kt, SystemChangeReceiver.kt, PlaybackService.kt,
+│                 SoundPicker.kt, Notifier.kt, Permissions.kt, OemSettings.kt, SafetyNetWorker.kt
+├── test/ (Dart unit + widget)   android/app/src/test/ (Kotlin unit/Robolectric)
+└── integration_test/            (emulator smoke tests)
 ```
 
-Rules: UI never touches Room, AlarmManager or files directly. Domain has no Android imports except `java.time`. Platform code talks to the domain through the interfaces listed in [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
+## 5. Data model
 
-### Package layout
+### Flutter database (drift)
 
-```
-com.smartathan
-├── SmartAthanApp.kt                 (Hilt application, notification channels)
-├── core/
-│   ├── model/        Prayer, PrayerTimes, Location, AlertOffset, WeekDays …
-│   ├── database/     AppDatabase, migrations, converters
-│   ├── datastore/    SettingsRepository
-│   ├── designsystem/ theme, colours, typography, shared components
-│   ├── i18n/         locale handling, digit formatting
-│   └── util/         time, files, permissions helpers
-├── feature/
-│   ├── prayertimes/  data (calculator, Aladhan, location, cache) · domain · ui (Home)
-│   ├── athan/        data (AthanSoundRepository) · domain (RandomSoundPicker) · ui (folders, folder detail)
-│   ├── alerts/       data (AlertRepository, AlertSoundRepository) · domain · ui (list, edit)
-│   └── settings/     ui (Settings screen, permission/battery helpers)
-├── audio/            AudioImporter, AudioFileStore, PreviewPlayer, PlaybackService
-├── scheduling/       EventPlanner, AlarmScheduler, receivers, RescheduleWorker
-└── navigation/       NavHost, routes, bottom bar
-```
+| Table | Columns |
+|---|---|
+| `athan_sounds` | id, prayer (fajr…isha), display_name, file_path (absolute, inside app storage), duration_ms?, size_bytes, content_hash, imported_at |
+| `alert_sounds` | id, display_name, file_path, duration_ms?, size_bytes, content_hash, imported_at (shared library, reusable by many alerts) |
+| `custom_alerts` | id, name, prayer, direction (before/after), offset_minutes (0–180), days_mask (bit per weekday), sound_id → alert_sounds, enabled, created_at, updated_at |
+| `prayer_days` | date, location_key, fajr, sunrise, dhuhr, asr, maghrib, isha (UTC epoch ms), source (local/aladhan), computed_at |
+| `settings` | key, value (JSON): athan_enabled, athan_enabled_per_prayer, location, method (umm_al_qura, read-only), ramadan_isha_adjust, audio_stream, volume, fade_in_s, max_play_s, vibrate, language, theme, onboarding_done |
 
-## 3. Navigation
+### Native schedule store (Kotlin, device-protected SQLite)
 
-Bottom navigation with 4 tabs: **Home · Athan · Alerts · Settings**.
-Pushed screens: *Folder detail* (from Athan), *Add/Edit alert* (from Alerts), *Location picker* (from Home and Settings), *Permissions guide* (from Settings and the first-run flow).
-First run: short onboarding (language → location → notifications → exact alarms → battery optimisation).
-Deep links: tapping an Athan/alert notification opens Home with a "Stop" action visible.
+| Table | Columns |
+|---|---|
+| `planned_event` | event_key (PK, e.g. `ATHAN:2026-12-03:FAJR`), kind (ATHAN / ALERT / EMPTY_FOLDER_NOTICE), trigger_at_ms, title, body, candidate_paths (JSON list), prayer, plan_version |
+| `armed_alarm` | event_key (PK), request_code (unique int), trigger_at_ms |
+| `engine_state` | last_pick_per_prayer, plan_generated_at, plan_valid_until, audio settings snapshot |
+| `fire_log` | event_key, fired_at_ms, outcome (played / empty / file_missing / failed), sound_path (read by Dart for the "history" and diagnostics view) |
 
-## 4. Data model
+## 6. Scheduling design
 
-### Room tables
+### 6.1 Planning (Dart)
 
-**athan_sound**
+`EventPlanner` is pure Dart and unit-tested. Given settings, prayer days, alerts and "now", it returns every event for the next **30 days**:
+- **Athan:** one per enabled prayer per day. `candidate_paths` = all files in that prayer's folder. An empty folder yields an `EMPTY_FOLDER_NOTICE` instead.
+- **Alerts:** prayer time ± offset, kept only when the weekday **of the trigger moment** is selected.
+- Ramadan: Isha + 30 min (90 → 120 min after Maghrib), Hijri month from the `hijri` package.
 
-| Column | Type | Notes |
-|---|---|---|
-| id | Long PK | |
-| prayer | Text enum | FAJR, DHUHR, ASR, MAGHRIB, ISHA |
-| display_name | Text | Original file name without extension |
-| file_path | Text | Relative path inside app storage, e.g. `audio/athan/fajr/<uuid>.mp3` |
-| duration_ms | Long? | From metadata, null if unknown |
-| size_bytes | Long | |
-| content_hash | Text | SHA-256, prevents duplicate imports into the same folder |
-| imported_at | Instant | |
+### 6.2 Sync (Dart → Kotlin)
 
-**alert_sound** (shared library of alert sounds, independent of Athan folders)
+`ScheduleSync.sync(reason)` sends the whole plan in one call: `EngineApi.replacePlan(plan)`. Native replaces `planned_event` in one transaction, then arms alarms. The call is idempotent: sending the same plan twice changes nothing.
 
-| Column | Type | Notes |
-|---|---|---|
-| id | Long PK | |
-| display_name, file_path, duration_ms, size_bytes, content_hash, imported_at | | As above; path under `audio/alerts/` |
+Triggers: app start/resume · date change while open · location/time zone change · settings change · alert add/edit/delete/toggle · sound added or deleted · permission change.
 
-**custom_alert**
+### 6.3 Arming (Kotlin)
 
-| Column | Type | Notes |
-|---|---|---|
-| id | Long PK | |
-| name | Text | Required |
-| prayer | Text enum | |
-| direction | Text enum | BEFORE, AFTER |
-| offset_minutes | Int | 0–180 |
-| days_mask | Int | Bit per `DayOfWeek` (Mon=bit0 … Sun=bit6) |
-| sound_id | Long FK → alert_sound (RESTRICT) | Reuse: many alerts may point to one sound |
-| enabled | Boolean | |
-| created_at, updated_at | Instant | |
+`AlarmArmer` keeps only the **next 20 events** registered in AlarmManager (far under Android's 500-alarm limit) and diffs them against `armed_alarm`: it cancels stale ones, adds missing ones and reuses stable request codes. Duplicates cannot accumulate.
 
-**prayer_day** (cache of computed/fetched times)
+### 6.4 Firing (Kotlin only)
 
-| Column | Type | Notes |
-|---|---|---|
-| date | LocalDate | PK part |
-| location_key | Text | PK part, rounded lat/lng + method |
-| fajr, sunrise, dhuhr, asr, maghrib, isha | Instant | |
-| source | Text | LOCAL or ALADHAN |
-| computed_at | Instant | |
+`AlarmReceiver` → `ContextCompat.startForegroundService(PlaybackService)` (starting from an exact alarm is an allowed exception to background-start limits) → `SoundPicker` picks at random from `candidate_paths` that still exist, excluding last pick when 2+ remain → ExoPlayer plays with Stop notification → writes `fire_log` → `AlarmArmer` arms the next event.
+Empty or all-missing → notification "No Athan sound assigned for Asr".
 
-**scheduled_alarm** (what is currently registered with AlarmManager)
+### 6.5 Restore and keep-alive (Kotlin)
 
-| Column | Type | Notes |
-|---|---|---|
-| event_key | Text PK | e.g. `ATHAN:2026-12-03:FAJR`, `ALERT:42:2026-12-03` |
-| request_code | Int unique | Stable PendingIntent request code |
-| trigger_at | Instant | |
-| kind | Text | ATHAN, ALERT, EMPTY_FOLDER_NOTICE, REPLAN |
-
-### DataStore settings
-
-`athanEnabled` (global), `athanEnabledPerPrayer` (5 flags), `location` (mode GPS/MANUAL, lat, lng, display name, time zone id), `calculationMethod` (fixed `UMM_AL_QURA`, shown read-only), `ramadanIshaAdjustment` (default on), `audioStream` (ALARM default / MEDIA), `volume` (0–100 %), `fadeInSeconds`, `maxPlaybackSeconds` (0 = full), `vibrate`, `lastPickedSoundPerPrayer`, `language` (system / ar / en), `theme`, `onboardingDone`.
-
-### File storage
-
-Imported audio is **copied** into `filesDir/audio/…` (private app storage). The database stores the relative path. This removes any dependence on the original file's location or on URI permissions (decision D-06).
-
-## 5. Prayer-time pipeline
-
-1. `LocationRepository` returns the active location (GPS fix cached, or manual city).
-2. `PrayerTimesCalculator` (Adhan, `UMM_AL_QURA`, standard Asr) computes times for a date in the location's time zone.
-3. In Ramadan (Hijri month 9 via `HijrahDate`), Isha gets **+30 min** (90 → 120 min after Maghrib), as the Umm Al-Qura method specifies and as the Adhan library documents.
-4. Results are stored in `prayer_day` for today + next 30 days.
-5. `AladhanVerifier` (optional, when online) fetches the monthly calendar with `method=4` and logs differences > 2 min. A unit test pins known Makkah dates against Aladhan output.
-6. `PrayerTimesRepository.observeToday()` exposes a `Flow` used by Home and by the scheduler.
-
-## 6. Scheduling engine
-
-**Planner (pure Kotlin, unit-tested):** given settings, cached prayer days, alerts and "now", it returns the list of events in the window *now → now + 48 h*: Athan events (if global and per-prayer flags allow), alert events (prayer time ± offset, filtered by the weekday of the trigger moment), and one REPLAN event shortly after midnight.
-
-**Scheduler (platform):** diffs planned events against `scheduled_alarm`:
-- cancels alarms no longer planned,
-- registers new ones with `AlarmManager.setAlarmClock()` and a PendingIntent whose request code comes from `scheduled_alarm`, using `FLAG_UPDATE_CURRENT | FLAG_IMMUTABLE`,
-- leaves unchanged ones alone.
-
-This diff makes rescheduling idempotent, so duplicates cannot accumulate (NFR-2).
-
-**Re-plan triggers:** app start · alarm fired · REPLAN alarm · `BOOT_COMPLETED` · `MY_PACKAGE_REPLACED` · `TIME_SET` · `TIMEZONE_CHANGED` · `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` · location change · settings change · alert add/edit/delete/toggle · sound added to an empty folder · WorkManager periodic job every 12 h (safety net).
-
-**When an alarm fires:** `AlarmReceiver` starts `PlaybackService` as a foreground service (allowed from an exact alarm) with the event key. For Athan, `RandomSoundPicker` chooses a file from the folder (excluding the last pick when there are 2+ files, skipping missing files). Empty folder → notification "No Athan sound assigned for Asr" instead of playback. Then the scheduler re-plans.
-
-**Permission fallback:** if exact alarms are denied, the app schedules with `setAndAllowWhileIdle()` (may fire minutes late), shows a persistent warning on Home and Settings, and offers a one-tap link to the system setting.
+- `BootReceiver` (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) and `SystemChangeReceiver` (`TIME_SET`, `TIMEZONE_CHANGED`, `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`) re-arm from the store. They never play audio.
+- **Time zone change:** native re-arms at once with absolute times. A notification asks the user to open the app so Dart recomputes for the new location.
+- `SafetyNetWorker` (every 12 h) re-arms. **Plan refresh without opening the app:** the worker starts a *headless* Flutter engine running a dedicated Dart entry point (`@pragma('vm:entry-point') backgroundRefresh`) that recomputes and calls `replacePlan`. This is an **enhancement, not on the critical path**. If it fails, the existing 30-day plan still fires. When fewer than 5 days remain, the user gets a "please open Smart Athan" notification.
 
 ## 7. Audio
 
-- **Import:** `ActivityResultContracts.OpenMultipleDocuments` with `audio/mpeg` (plus `audio/*` fallback for files misreported by some file managers; content is checked by `MediaMetadataRetriever`). Copy, hash, read duration, insert row. Failures are reported per file.
-- **Preview:** `PreviewPlayer` (ExoPlayer, in-app, stops when leaving the screen; only one preview at a time).
-- **Scheduled playback:** `PlaybackService` (`foregroundServiceType="mediaPlayback"`), ExoPlayer, audio attributes `USAGE_ALARM` by default so it plays even if media volume is 0, audio focus handling, ongoing notification with **Stop**, optional fade-in and max duration, wake lock for the playback duration only. If an Athan and an alert overlap, they are queued (Athan first).
-- **Missing files:** detected before playback; the row is flagged in the UI ("file missing") and a fallback is chosen.
+- **Import (Dart):** system picker (multi-select, `audio/mpeg` + `audio/*`), copy into `getApplicationSupportDirectory()/audio/athan/<prayer>/` or `/audio/alerts/`, hash, read duration, insert row. Absolute paths are valid for Kotlin too (same app sandbox).
+- **Preview (Dart):** `just_audio`, one at a time, stops on leaving the screen.
+- **Scheduled playback (Kotlin):** ExoPlayer, `USAGE_ALARM` by default, audio focus, fade-in, max length, wake lock for the duration only, events queued if they overlap (Athan first). Stop button in the notification and a `stopPlayback()` call from Dart.
 
-## 8. Android permissions
+## 8. Flutter ↔ Kotlin communication
 
-| Permission | API | Purpose | How obtained |
-|---|---|---|---|
-| `SCHEDULE_EXACT_ALARM` | 31+ | Exact Athan/alert timing | User grants in system settings; app links there and listens for changes |
-| `POST_NOTIFICATIONS` | 33+ | Playback notification, empty-folder notice | Runtime prompt |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 28+/34+ | Playback service | Normal, manifest |
-| `RECEIVE_BOOT_COMPLETED` | all | Restore alarms after reboot | Normal, manifest |
-| `WAKE_LOCK` | all | Keep CPU on while playing | Normal, manifest |
-| `ACCESS_COARSE_LOCATION` | all | Prayer-time location | Runtime prompt, optional (manual city otherwise) |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 23+ | Ask to exempt from battery optimisation | System dialog; optional, explained in onboarding |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | all | Aladhan cross-check, city search | Normal |
+**Mechanism:** Pigeon generates Dart and Kotlin code from `pigeons/engine_api.dart`, which wraps a `BasicMessageChannel` with type checks on both sides. Channel name prefix: `smart_athan.engine`.
 
-No storage permission is needed: the system file picker grants access to the chosen files.
-`USE_EXACT_ALARM` is **not** used by default because Google Play restricts it to apps whose core function is an alarm clock or calendar (see KNOWN_ISSUES R-02).
+```dart
+// Dart → Kotlin
+@HostApi()
+abstract class EngineApi {
+  PlanResult replacePlan(SchedulePlan plan);      // atomic replace + arm
+  EngineStatus getStatus();                        // armed count, next event, plan_valid_until, last fire
+  PermissionStatus getPermissionStatus();          // notifications, exactAlarm, batteryOptimization, oem hints
+  void openExactAlarmSettings();                   // API 31+
+  void requestNotificationPermission();            // API 33+
+  void requestIgnoreBatteryOptimizations();
+  void openOemAutostartSettings();                 // MIUI, EMUI, ColorOS… best effort
+  void stopPlayback();
+  void testFire(String kind, String prayer);       // diagnostics: plays now via the real path
+  List<FireLogEntry> readFireLog(int sinceMs);
+}
 
-## 9. Localisation and design
+// Kotlin → Dart (only while the app is running)
+@FlutterApi()
+abstract class EngineEvents {
+  void onPlaybackStateChanged(PlaybackState state);
+  void onPermissionChanged(PermissionStatus status);
+  void onEventFired(FireLogEntry entry);
+}
 
-- `values/strings.xml` (en) and `values-ar/strings.xml`; per-app language via `AppCompatDelegate.setApplicationLocales` (Android 13 system picker supported).
-- Compose layouts use start/end, never left/right, so RTL mirrors automatically. Directional icons use `AutoMirrored` variants.
-- Prayer names in Arabic use their proper names (الفجر، الظهر، العصر، المغرب، العشاء).
-- Design system: deep green / teal primary, warm gold accent, neutral surfaces, light and dark themes, subtle geometric pattern used only on the Home header. Defined once in `core/designsystem` and used by every screen.
+class SchedulePlan { int version; int generatedAtMs; int validUntilMs; AudioSettings audio; List<PlannedEvent> events; }
+class PlannedEvent { String key; String kind; int triggerAtMs; String prayer; String title; String body; List<String> candidatePaths; }
+```
 
-## 10. Decision record
+All times cross the channel as **UTC epoch milliseconds**. Text shown in notifications (titles in Arabic or English) is localised in Dart and sent ready to display, so Kotlin needs no translation files.
+
+## 9. Minimum Android version: API 24 (Android 7.0)
+
+**Feasible: yes.**
+
+| Item | API 24 status |
+|---|---|
+| Flutter engine | Flutter's minimum is at or below 24; the team is moving the floor to 24, which matches our choice. T1 confirms for the pinned version. |
+| `setAlarmClock()` | Available since API 21 |
+| Foreground service | `ContextCompat.startForegroundService` handles API 24–25 (plain `startService`) and 26+ |
+| Notification channels | API 26+; `NotificationCompat` ignores them below |
+| Media3 ExoPlayer | minSdk 21 |
+| WorkManager | minSdk 21 |
+| `java.time` | Not available below 26 → native code uses epoch ms; Dart has its own date library |
+| Direct Boot (`LOCKED_BOOT_COMPLETED`, device-protected storage) | API 24+ |
+| Plugins (`geolocator`, `file_picker`, `just_audio`, `drift`/`sqlite3_flutter_libs`, `path_provider`, `flutter_timezone`) | Expected ≥ 21; T1-02 verifies each and records any exception |
+
+**Not supported:** Android 6.0 and older (API ≤ 23). Documented in the README and enforced by `minSdk 24`.
+
+**Testing per version:** Android 11 on the owner's Redmi Note 8 Pro (real device, MIUI). Emulators in CI: API 24 (minimum), 30, 33, 34, 35/36. These cover the permission paths the Android 11 phone cannot exercise (exact-alarm permission is API 31+, notification permission is API 33+, foreground-service types are API 34+).
+
+## 10. iOS path (future, not in 1.0)
+
+All of `lib/` except `platform/android_background_engine.dart` is reusable. An iOS `BackgroundEngine` would use local notifications with sounds. iOS limits: at most 64 pending notifications and 30-second notification sounds, and no arbitrary background playback. A full-length Athan therefore needs a different approach on iOS. This is documented as a known limitation, not solved in 1.0.
+
+## 11. Localisation and design
+
+ARB files `app_en.arb`, `app_ar.arb`; per-app language setting; `Directionality` mirrors layouts in Arabic; `EdgeInsetsDirectional` everywhere; Arabic prayer names (الفجر، الظهر، العصر، المغرب، العشاء). Material 3 theme with deep green / teal primary and warm gold accent, light and dark, subtle geometric pattern only on the Home header. Defined once in `core/theme`.
+
+## 12. Decision record
 
 | ID | Decision | Status |
 |---|---|---|
-| D-01 | Native Android, Kotlin, Jetpack Compose, Material 3 | Proposed |
-| D-02 | Single `:app` module, feature packages, clean layers | Proposed |
-| D-03 | Room + DataStore for persistence | Proposed |
-| D-04 | Umm Al-Qura times computed on device (Adhan library); Aladhan `method=4` used as online cross-check | Proposed, needs owner confirmation (Q2) |
-| D-05 | Exact alarms via `setAlarmClock()`, idempotent diff scheduler, 48 h window, WorkManager safety net | Proposed |
-| D-06 | Imported audio (Athan and alert sounds) copied into app storage rather than referenced by URI | Proposed, needs owner confirmation (Q5) |
-| D-07 | Playback in a `mediaPlayback` foreground service with ExoPlayer, `USAGE_ALARM` stream default | Proposed |
-| D-08 | `SCHEDULE_EXACT_ALARM` (user-granted), not `USE_EXACT_ALARM` | Proposed |
-| D-09 | minSdk 26, targetSdk 36 | Proposed |
-| D-10 | GitHub Actions CI: build + lint + unit tests required before merge | Proposed |
+| D-01 | ~~Native Kotlin + Compose~~ → **Flutter (Dart) for UI and logic + Kotlin for the Android engine** | Owner requested; revised design proposed |
+| D-02 | Feature-first Flutter structure; Kotlin engine in one `engine` package | Proposed |
+| D-03 | drift (SQLite) on Dart side; tiny device-protected SQLite store on native side | Proposed |
+| D-04 | Umm Al-Qura computed on device (`adhan` Dart); Aladhan `method=4` cross-check | Proposed, owner confirmation pending (Q2) |
+| D-05 | Dart plans 30 days → Pigeon `replacePlan` → Kotlin arms next 20 with `setAlarmClock()`, diff-based, no duplicates | Proposed |
+| D-06 | Imported audio copied into app storage | Proposed, owner confirmation pending (Q5) |
+| D-07 | Scheduled playback in a Kotlin foreground service with ExoPlayer; preview in Dart with `just_audio` | Proposed |
+| D-08 | `SCHEDULE_EXACT_ALARM` (user-granted on 31+), not `USE_EXACT_ALARM` | Proposed |
+| D-09 | `minSdk 24`, `targetSdk`/`compileSdk 36` | Owner requested; feasibility confirmed above |
+| D-10 | CI: `flutter analyze`, Dart tests, Kotlin unit tests, debug APK build, emulator smoke tests on API 24 and 30 | Proposed |
+| D-11 | Pigeon for all Dart ↔ Kotlin calls; times as UTC epoch ms; notification text localised in Dart | Proposed |
+| D-12 | No third-party plugin on the alarm → playback path | Owner requirement |
+| D-13 | Headless Dart refresh from WorkManager as an optional enhancement; 30-day plan is the guarantee | Proposed |
+
+## 13. Android permissions
+
+| Permission | API | Purpose |
+|---|---|---|
+| `SCHEDULE_EXACT_ALARM` | 31+ | Exact timing (user grants in settings) |
+| `POST_NOTIFICATIONS` | 33+ | Playback and notice notifications |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 28+ / 34+ | Playback service |
+| `RECEIVE_BOOT_COMPLETED` | all | Restore after reboot |
+| `WAKE_LOCK` | all | Keep CPU on while playing |
+| `ACCESS_COARSE_LOCATION` | all | Optional GPS location |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 23+ | Ask for exemption |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | all | Cross-check, city search |
+
+On **MIUI (owner's Redmi)** two extra manual settings are needed, guided from Settings → Background: **Autostart = on** (otherwise MIUI blocks the boot receiver) and **Battery saver = No restrictions**.

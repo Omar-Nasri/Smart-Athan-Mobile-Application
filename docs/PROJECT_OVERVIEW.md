@@ -25,13 +25,13 @@ In scope:
 | Screens | Home, Athan Sounds (+ folder detail), Custom Alerts, Add/Edit Alert, Settings |
 | Background | Exact alarms, foreground audio service, reboot / time-change / timezone restore |
 | Localisation | Arabic and English, full RTL in Arabic, readable Arabic font |
-| Persistence | Room database + DataStore; imported audio stored in app storage |
+| Persistence | drift (SQLite) in Flutter + a small native schedule store; imported audio stored in app storage |
 
-Out of scope for 1.0 unless the owner asks otherwise: iOS, home-screen widgets, Wear OS, cloud backup/sync, Qibla compass, Hijri-date adjustments by the user, other calculation methods.
+Out of scope for 1.0 unless the owner asks otherwise: iOS (the architecture keeps it possible later), home-screen widgets, Wear OS, cloud backup/sync, Qibla compass, Hijri-date adjustments by the user, other calculation methods.
 
 ## Deliverables
 
-1. Complete Android source code (Kotlin) in this repository.
+1. Complete Android source code (Flutter/Dart for UI and logic, Kotlin for the native background engine) in this repository.
 2. Functional UI for all required screens.
 3. Working audio management, Umm Al-Qura integration, random playback, custom alerts, background scheduling, persistence.
 4. Build and run instructions (`README.md`).
