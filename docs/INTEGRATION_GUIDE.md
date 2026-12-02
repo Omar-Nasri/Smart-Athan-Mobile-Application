@@ -59,6 +59,7 @@ T1 provides fakes for every Dart interface, including a `FakeBackgroundEngine` t
 - One branch per thread, `claude/<thread-topic>`, PR against `main`.
 - Small PRs per task group; CI must be green; the PM thread reviews before the owner merges.
 - Do not rebase shared branches; merge `main` into your branch when it moves.
+- **Commit authorship (owner rule):** commits carry no Claude co-author or session trailers (`Co-Authored-By: Claude …`, `Claude-Session: …`). Author commits as `Omar Nasri <107843147+Omar-Nasri@users.noreply.github.com>`.
 
 ## 5. Hand-off report (required with every PR)
 
