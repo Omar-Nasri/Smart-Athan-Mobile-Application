@@ -1,0 +1,66 @@
+{
+  "@@locale": "en",
+  "appTitle": "Smart Athan",
+  "navHome": "Home",
+  "navAthan": "Athan",
+  "navAlerts": "Alerts",
+  "navSettings": "Settings",
+  "prayerFajr": "Fajr",
+  "prayerDhuhr": "Dhuhr",
+  "prayerAsr": "Asr",
+  "prayerMaghrib": "Maghrib",
+  "prayerIsha": "Isha",
+  "daySaturday": "Saturday",
+  "daySunday": "Sunday",
+  "dayMonday": "Monday",
+  "dayTuesday": "Tuesday",
+  "dayWednesday": "Wednesday",
+  "dayThursday": "Thursday",
+  "dayFriday": "Friday",
+  "homeTitle": "Prayer times",
+  "homeComingSoon": "Today's Umm Al-Qura prayer times, the next prayer and its countdown will appear here.",
+  "athanTitle": "Athan sounds",
+  "athanComingSoon": "Your five prayer folders (Fajr, Dhuhr, Asr, Maghrib, Isha) will appear here.",
+  "alertsTitle": "Custom alerts",
+  "alertsComingSoon": "Reminders before or after each Athan will appear here.",
+  "settingsTitle": "Settings",
+  "settingsLanguage": "Language",
+  "languageSystem": "System default",
+  "languageEnglish": "English",
+  "languageArabic": "العربية",
+  "settingsTheme": "Theme",
+  "themeSystem": "System default",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "settingsMethod": "Calculation method",
+  "methodUmmAlQura": "Umm Al-Qura (Makkah)",
+  "inDevelopment": "In development",
+  "plannedFor": "Planned for {task}",
+  "@plannedFor": {
+    "placeholders": { "task": { "type": "String" } }
+  },
+  "diagnosticsTitle": "Native engine",
+  "diagnosticsConnected": "Connected",
+  "diagnosticsFailed": "Not connected",
+  "diagnosticsChecking": "Checking…",
+  "diagnosticsContract": "Contract version {version}",
+  "@diagnosticsContract": {
+    "placeholders": { "version": { "type": "int" } }
+  },
+  "diagnosticsDevice": "{manufacturer} {model}, Android API {sdk}",
+  "@diagnosticsDevice": {
+    "placeholders": {
+      "manufacturer": { "type": "String" },
+      "model": { "type": "String" },
+      "sdk": { "type": "int" }
+    }
+  },
+  "diagnosticsEcho": "Two-way message test",
+  "diagnosticsEchoOk": "Kotlin replied in {ms} ms",
+  "@diagnosticsEchoOk": {
+    "placeholders": { "ms": { "type": "int" } }
+  },
+  "diagnosticsRetry": "Test again",
+  "diagnosticsScheduling": "Scheduling engine",
+  "diagnosticsSchedulingPending": "Not built yet (T4). No Athan is scheduled."
+}

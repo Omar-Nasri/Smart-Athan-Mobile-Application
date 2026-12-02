@@ -1,6 +1,8 @@
 # Architecture
 
-> Status: **Revision 3, ready for final approval.** Revision 1 (native Kotlin + Compose) was replaced at the owner's request on 2026-12-02 by **Flutter (Dart) + native Kotlin** (revision 2). Revision 3 adds the owner's approval conditions: transactional schedule updates, mandatory private audio copies, storage usage, the Athan/alert conflict rule, and the device reliability test. Decisions marked *Approved* were confirmed by the owner; *Proposed* ones are approved together with this revision. After approval, no thread may change them without a review by the project-manager thread (see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)).
+> Status: **Revision 3, approved 2026-12-02.** T1 implementation notes are marked *(T1)*.
+>
+> Earlier status: Revision 3, ready for final approval. Revision 1 (native Kotlin + Compose) was replaced at the owner's request on 2026-12-02 by **Flutter (Dart) + native Kotlin** (revision 2). Revision 3 adds the owner's approval conditions: transactional schedule updates, mandatory private audio copies, storage usage, the Athan/alert conflict rule, and the device reliability test. Decisions marked *Approved* were confirmed by the owner; *Proposed* ones are approved together with this revision. After approval, no thread may change them without a review by the project-manager thread (see [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)).
 
 ## 0. Summary
 
@@ -41,7 +43,7 @@
 
 | Concern | Choice | Notes |
 |---|---|---|
-| SDK | Flutter stable (pinned in `.fvmrc` / CI), Dart 3 | T1 pins the exact version |
+| SDK | Flutter stable (pinned in `.fvmrc` / CI), Dart 3 | *(T1)* Pinned: **Flutter 3.50.1**, Dart 3.14.0 |
 | State management | Riverpod (`flutter_riverpod`) | Testable, no global singletons |
 | Navigation | `go_router` | Typed routes, deep links from notifications |
 | Database | `drift` (SQLite) | Type-safe queries, migrations, streams |
@@ -53,7 +55,8 @@
 | Location | `geolocator` (coarse) + bundled city list + `geocoding` search | UI-time only |
 | File picking | `file_picker` (system picker) | UI-time only; files are copied, see §7 |
 | Preview playback | `just_audio` | UI-time only, not used for scheduled playback |
-| Localisation | `flutter_localizations` + `intl`, ARB files (en, ar) | RTL automatic with `Directionality` |
+| Material widgets | `material_ui` *(T1)* | Since Flutter 3.47 Material lives in the `material_ui` package; `package:flutter/material.dart` is deprecated. App code imports `material_ui` only. |
+| Localisation | `flutter_localizations` + `intl`, ARB files (en, ar) | RTL automatic with `Directionality`. *(T1)* Delegates come from `material_ui`'s `GlobalMaterialLocalizations.delegates`. |
 | Fonts | IBM Plex Sans Arabic, bundled | |
 | Native bridge | `pigeon` (code generation) | Type-safe Dart ↔ Kotlin API |
 
@@ -73,8 +76,10 @@ Each plugin must support `minSdk 24`; T1 verifies and records the versions (task
 
 ## 4. Project structure
 
+*(T1)* The Flutter project lives at the **repository root** (next to `docs/`), not in a `smart_athan/` subfolder. Fakes live in `lib/fakes/`; each shared interface sits in its feature's `domain/` folder with its Riverpod provider.
+
 ```
-smart_athan/
+smart_athan/   (= repository root)
 ├── lib/
 │   ├── main.dart, app.dart
 │   ├── core/          theme/, l10n/, router/, database/ (drift), models/, utils/
@@ -213,6 +218,13 @@ class SchedulePlan { int version; int generatedAtMs; int validUntilMs; AudioSett
 class PlannedEvent { String key; String kind; int triggerAtMs; String prayer; String title; String body; List<String> candidatePaths; }
 ```
 
+*(T1)* Implemented contract v1 (`pigeons/engine_api.dart`) adds to the sketch above, without changing any listed method:
+- `EngineInfo handshake(int dartContractVersion)`: bridge check; returns native contract version, API level, manufacturer, model and app version. Dart refuses to continue on a version mismatch.
+- `void requestEcho(String token)` plus `EngineEvents.onEcho(String token)`: Kotlin calls back into Dart, proving the Kotlin → Dart direction (communication test and Settings diagnostics).
+- Data classes are fully specified: `AudioSettings` (stream, volume, fadeInSeconds, vibrate, maxPlaySeconds?), `EngineStatus`, `PermissionStatus` (states `granted` / `denied` / `not_required` / `unknown`), `PlaybackState`, and `FireLogEntry` with `playedPositionMs` (for T4-11 criterion 4).
+- `kind`, `prayer`, `outcome`, `stream` stay strings as above; the allowed values live in `pigeons/engine_constants.json` and are tested on both sides.
+- Generated files: `lib/platform/pigeon/engine_api.g.dart`, `android/app/src/main/kotlin/com/smartathan/engine/EngineApi.g.kt`. Channel names are `dev.flutter.pigeon.smart_athan.*` (Pigeon's naming from the package name).
+
 All times cross the channel as **UTC epoch milliseconds**. Text shown in notifications (titles in Arabic or English) is localised in Dart and sent ready to display, so Kotlin needs no translation files.
 
 ## 9. Minimum Android version: API 24 (Android 7.0)
@@ -230,6 +242,38 @@ All times cross the channel as **UTC epoch milliseconds**. Text shown in notific
 | `java.time` | Not available below 26 → native code uses epoch ms; Dart has its own date library |
 | Direct Boot (`LOCKED_BOOT_COMPLETED`, device-protected storage) | API 24+ |
 | Plugins (`geolocator`, `file_picker`, `just_audio`, `drift`/`sqlite3_flutter_libs`, `path_provider`, `flutter_timezone`) | Expected ≥ 21; T1-02 verifies each and records any exception |
+
+### Dependency audit (T1-02, 2026-12-02)
+
+Resolved versions from `pubspec.lock` and `android/app/build.gradle.kts`. "Android min SDK" is what the plugin's own Gradle file declares; pure-Dart packages have no Android code. The debug APK build in CI fails if any library's manifest requires more than 24, and CI checks the APK's `sdkVersion` is 24.
+
+| Dependency | Version | Android min SDK | Used by | On critical path? |
+|---|---|---|---|---|
+| Flutter engine/embedding | 3.50.1 | 24 (Flutter default) | all | no (fire path is Kotlin) |
+| Android Gradle Plugin / Kotlin / Gradle | 9.3.1 / 2.4.20 / 9.5.0 | n/a | build | n/a |
+| `material_ui` | 1.12.0 | pure Dart | UI | no |
+| `flutter_riverpod` | 3.5.0 | pure Dart | state | no |
+| `go_router` | 18.1.5 | pure Dart | navigation | no |
+| `drift` / `drift_flutter` | 2.35.4 / 0.3.1 | pure Dart | database | no |
+| `sqlite3` (native library via build hook) | 3.9.2 | bundled `.so`, no Android API floor | database | no |
+| `path_provider` (`path_provider_android` via `jni`) | 2.1.6 (2.3.1, jni 1.2.1) | 21 | storage paths | no |
+| `intl` / `flutter_localizations` | 0.20.3 / SDK | pure Dart | l10n | no |
+| `adhan` | 2.0.0+1 | pure Dart | T2 prayer times | no |
+| `hijri` | 3.0.1 | pure Dart | T2 Hijri date | no |
+| `timezone` / `flutter_timezone` | 0.11.2 / 5.1.1 | pure Dart / 21 | T2 | no |
+| `geolocator` (`geolocator_android`) | 14.1.2 (5.2.1) | Flutter default (24) | T2 location | no |
+| `geocoding` (`geocoding_android`) | 5.0.1 (5.1.0) | **24** (highest of all, still OK) | T2 city search | no |
+| `dio` | 5.11.1 | pure Dart | T2 Aladhan cross-check | no |
+| `file_picker` (`android_file_picker`) | 13.4.1 (2.2.2) | 21 | T3 import | no |
+| `just_audio` | 0.10.6 | 16 | T3 preview | no |
+| `uuid` / `crypto` | 4.6.0 / 3.0.8 | pure Dart | T3 import | no |
+| `androidx.core:core-ktx` | 1.17.0 | 21 | Kotlin engine | yes |
+| `kotlinx-coroutines-android` | 1.10.2 | 21 (no Android API floor) | Pigeon-generated Kotlin (`EngineEvents` is `suspend`) | events only, not the fire path |
+| `androidx.media3:media3-exoplayer` | 1.8.0 | 21 | T4 playback | yes |
+| `androidx.work:work-runtime-ktx` | 2.10.3 | 21 | T4 safety net | yes |
+| `pigeon` / `build_runner` / `drift_dev` (dev only) | 30.0.4 / 2.17.1 / 2.35.3 | build time | codegen | no |
+
+Result: **no dependency needs more than API 24.** Notes: `adhan` 2.0.0+1 declares an old Dart SDK range (`<3.0.0`); Dart 3 accepts it, but T2 must verify its Umm Al-Qura output (T2-01). `just_audio` asks for Media3 1.4.1; Gradle resolves it to the app's 1.8.0 (see KNOWN_ISSUES R-23).
 
 **Not supported:** Android 6.0 and older (API ≤ 23). Documented in the README and enforced by `minSdk 24`.
 
@@ -255,7 +299,7 @@ ARB files `app_en.arb`, `app_ar.arb`; per-app language setting; `Directionality`
 | D-06 | Imported audio **copied** into private app storage; original URI never stored; storage usage shown | **Approved, mandatory** (Q5) |
 | D-07 | Scheduled playback in a Kotlin foreground service with ExoPlayer; preview in Dart with `just_audio` | Proposed |
 | D-08 | `SCHEDULE_EXACT_ALARM` (user-granted on 31+), not `USE_EXACT_ALARM` | Proposed |
-| D-09 | `minSdk 24`, `targetSdk`/`compileSdk 36` | **Approved**, subject to T1-02 dependency audit |
+| D-09 | `minSdk 24`, `targetSdk`/`compileSdk 36` | **Approved**; T1-02 audit found no dependency above 24 (§9) |
 | D-10 | CI: `flutter analyze`, Dart tests, Kotlin unit tests, debug APK build, emulator smoke tests on API 24 and 30 | Proposed |
 | D-11 | Pigeon for all Dart ↔ Kotlin calls; times as UTC epoch ms; notification text localised in Dart | **Approved** (Pigeon) |
 | D-12 | No third-party plugin on the alarm → playback path | **Approved** (owner requirement) |
@@ -267,6 +311,8 @@ ARB files `app_en.arb`, `app_ar.arb`; per-app language setting; `Directionality`
 | D-18 | Google Play publication is the 1.0 goal: Play-compliant permissions, privacy policy, signed AAB | **Approved** (Q8) |
 
 ## 13. Android permissions
+
+*(T1)* All permissions below are declared once in `android/app/src/main/AndroidManifest.xml`; T4 adds the receivers and the service that use them. `android:allowBackup="false"`: an Android auto-backup restore would bring back database rows whose private audio files may be missing or over the backup size limit.
 
 | Permission | API | Purpose |
 |---|---|---|

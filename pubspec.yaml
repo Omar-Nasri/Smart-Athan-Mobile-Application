@@ -1,0 +1,63 @@
+name: smart_athan
+description: "Smart Athan: plays the Athan at Umm Al-Qura prayer times and custom prayer-related sound alerts."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: 3.50.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+
+  # State, navigation, persistence (T1)
+  flutter_riverpod: ^3.5.0
+  go_router: ^18.1.5
+  drift: ^2.35.4
+  drift_flutter: ^0.3.1
+  path_provider: ^2.1.6
+  path: ^1.9.1
+  intl: ^0.20.2
+
+  # Prayer times and location (T2)
+  adhan: ^2.0.0+1
+  hijri: ^3.0.1
+  timezone: ^0.11.2
+  flutter_timezone: ^5.1.1
+  geolocator: ^14.1.2
+  geocoding: ^5.0.1
+  dio: ^5.11.1
+
+  # Audio library (T3)
+  file_picker: ^13.4.1
+  just_audio: ^0.10.6
+  uuid: ^4.6.0
+  crypto: ^3.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  build_runner: ^2.17.1
+  drift_dev: ^2.35.3
+  pigeon: ^30.0.4
+
+flutter:
+  uses-material-design: true
+  generate: true
+  fonts:
+    - family: IBMPlexSansArabic
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
+        - asset: assets/fonts/IBMPlexSansArabic-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
+          weight: 700
